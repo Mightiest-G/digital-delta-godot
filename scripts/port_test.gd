@@ -1,9 +1,9 @@
 extends SceneTree
 ## Port asset load test: godot --headless --path candidate -s scripts/port_test.gd
 const ASSETS := [
-	"res://assets/port/Jeremy.glb", "res://assets/port/Nate.glb",
-	"res://assets/port/Thema.glb", "res://assets/port/GinaPurple-WarmBrown.glb",
-	"res://assets/port/SuburbanStreet.glb",
+	"res://assets/port/fighters/Jeremy.glb", "res://assets/port/fighters/Nate.glb",
+	"res://assets/port/fighters/Thema.glb", "res://assets/port/fighters/GinaPurple.glb",
+	"res://assets/port/arenas/SuburbanStreet.glb",
 	"res://assets/erica.glb", "res://assets/gina.glb", "res://assets/milky.glb"]
 
 func _aabb(n: Node, acc: AABB, first: bool) -> Array:

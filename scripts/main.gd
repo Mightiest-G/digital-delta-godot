@@ -39,11 +39,11 @@ const WEAPONS := ["EricaSword","JeremyBoombox","ThemaBoard","ThemaYellowBoard",
 # Per-arena camera framing (Unity FrameMeshArena/FitArenaScale port):
 # dist_mul, cam_height, look_y, fov, bound_x, arena_center_z. Tall/huge arenas pull back+up.
 const ARENA_CAM := {
- "SuburbanStreet":[1.05,1.7,1.5,62.0,8.5,-2.0],"Classroom2B":[0.92,1.6,1.45,58.0,7.0,-5.0],
+ "SuburbanStreet":[1.05,1.7,1.5,62.0,8.5,-2.0],"Classroom2B":[1.15,2.8,1.3,58.0,7.0,-5.0],
  "OakTreePark":[1.08,1.8,1.55,62.0,8.5,-2.0],"DigitalWarehouse":[1.12,1.9,1.6,64.0,8.5,-7.0],
- "BurgerBell":[1.0,1.55,1.45,60.0,8.0,-1.0],"SchoolCourtyard":[1.08,1.75,1.55,62.0,8.5,-3.0],
- "RoarHandDojo":[0.92,1.6,1.45,58.0,7.0,-4.0],"MaliCavern":[1.05,1.7,1.5,62.0,8.0,-7.0],
- "EclipseSky":[1.25,2.1,1.7,66.0,9.0,-9.0],"BriefingRoom":[0.9,1.6,1.45,58.0,6.5,-5.0]}
+ "BurgerBell":[1.08,1.7,1.5,60.0,8.0,-7.0],"SchoolCourtyard":[1.08,1.75,1.55,62.0,8.5,-3.0],
+ "RoarHandDojo":[0.92,1.6,1.45,58.0,7.0,-4.0],"MaliCavern":[1.18,2.15,1.45,62.0,8.0,-7.0],
+ "EclipseSky":[1.3,2.2,1.65,66.0,9.0,-15.0],"BriefingRoom":[0.9,1.6,1.45,58.0,6.5,-5.0]}
 # Per-weapon fit: bone, world longest m, rotation deg (bone-local), offset m.
 # Weapon GLBs run long-axis -Z from grip at origin (board centered, yellow
 # board +Y). Unity WeaponMount: hand +Y wrist->fingers, grip 5cm along +Y,
@@ -100,6 +100,16 @@ const SPECIAL_COLORS := {"caster":Color(0.55,0.4,1.0),"blade":Color(0.3,0.9,0.5)
  "skater":Color(1.0,0.75,0.25),"fists":Color(1.0,0.45,0.2),"gadget":Color(0.35,0.85,1.0),
  "brawler":Color(1.0,0.6,0.35)}
 
+# Shared-bank (non-Meshy) clips float: per-fighter drop measured from the
+# OLD shared Idle foot/toe bones at display scale (probe_drops.gd run
+# 2026-12-23 before the Meshy Fighting_Idle replaced Idle). The new Idle
+# is grounded on its own (small idle_drop sampled at runtime); Walk/Hit/
+# Strafe/etc. still need this drop.
+const SHARED_GROUND_DROP := {"EricaCombat":0.291,"Jeremy":0.377,"GinaPurple":0.751,
+ "Thema":0.800,"Nate":0.308,"Ramon":0.739,"Lyon":0.742,"Pink":0.614,"Damon":0.743,
+ "Mobius":0.678,"Nefarious":0.797,"Simon":0.520,"Gordan":0.448,"Eric":0.719,
+ "Monica":0.749,"Natrena":0.709,"Oscur":0.719,"Chronos":0.669,"MaliceKing":0.779,
+ "JeremyData":0.716,"ThemaBase":0.625,"NateBase":0.672}
 var mode := "select"  # select | fight
 var game_mode := "Versus"  # Story | Versus
 var sel_p1 := "Erica"
@@ -112,6 +122,14 @@ var cpu: Dictionary = {}
 var hud: Dictionary = {}
 var select_layer: CanvasLayer
 var select_info: Label
+var hud_layer: CanvasLayer
+var sun_light: DirectionalLight3D
+var fill_light: OmniLight3D
+var env_res: Environment
+var sel_p1_btns := {}
+var sel_cpu_btns := {}
+var sel_arena_btns: Array = []
+var sel_mode_btns := {}
 var timer_left := 99.0
 var round_num := 1
 var p1_rounds := 0
@@ -126,6 +144,7 @@ var training_dummy := false
 var test_mode := false
 var demo_mode := false
 var board_demo := false
+var reel_mode := false
 var test_failures := 0
 var rng := RandomNumberGenerator.new()
 var waves: Array = []
@@ -144,16 +163,28 @@ func _ready() -> void:
 		if a == "--story": game_mode = "Story"
 	_build_lights()
 	arena_root = Node3D.new(); add_child(arena_root)
-	camera = Camera3D.new(); camera.position = Vector3(0, 1.55, 5.5); add_child(camera)
+	camera = Camera3D.new(); camera.position = Vector3(0, 1.55, 5.5); camera.near = 2.8  # clip arena foreground (desks/rubble) between camera and fighters
+	add_child(camera)
 	camera.look_at(Vector3(0, 1.45, 0))
 	_build_hud()
 	_build_select()
-	if test_mode or demo_mode:
+	hud_layer.visible = false
+	if "--select-shot" in OS.get_cmdline_user_args():
+		_select_shot()
+	elif "--win-shot" in OS.get_cmdline_user_args():
+		_start_fight(); _win_shot()
+	elif "--idle-lineup" in OS.get_cmdline_user_args():
+		_idle_lineup()
+	elif "--reel" in OS.get_cmdline_user_args():
+		demo_mode = true; reel_mode = true  # freeze AI/input; reel drives the action
+		sel_p1 = "Ramon"; sel_cpu = "Simon"; sel_arena = 7
+		_start_fight(); _run_reel()
+	elif test_mode or demo_mode:
 		_start_fight()
 	print("PORT roster=", ROSTER.size(), " arenas=", ARENAS.size(), " weapons=", WEAPONS.size(), " mode=", mode)
 	if test_mode: _run_tests()
 	if board_demo: _run_board_demo()
-	elif demo_mode: _run_demo()
+	elif demo_mode and not reel_mode: _run_demo()
 
 # ---------- data / assets ----------
 func _roster_entry(id: String) -> Array:
@@ -274,19 +305,52 @@ func _mat(c: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new(); m.albedo_color = c; m.roughness = 0.9; return m
 
 func _build_lights() -> void:
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, -30, 0); sun.light_energy = 1.25; sun.shadow_enabled = true
-	add_child(sun)
-	var env := WorldEnvironment.new(); var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR; e.background_color = Color(0.35, 0.55, 0.8)
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.6, 0.65, 0.75); e.ambient_light_energy = 0.85
-	env.environment = e; add_child(env)
+	sun_light = DirectionalLight3D.new()
+	sun_light.rotation_degrees = Vector3(-50, -30, 0); sun_light.light_energy = 1.25
+	sun_light.shadow_enabled = true
+	add_child(sun_light)
+	fill_light = OmniLight3D.new()
+	fill_light.position = Vector3(0, 4.5, 3.5); fill_light.light_energy = 0.0
+	fill_light.omni_range = 16.0; fill_light.light_color = Color(0.85, 0.8, 1.0)
+	add_child(fill_light)
+	var env := WorldEnvironment.new(); env_res = Environment.new()
+	env_res.background_mode = Environment.BG_COLOR
+	env_res.background_color = Color(0.35, 0.55, 0.8)
+	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env_res.ambient_light_color = Color(0.6, 0.65, 0.75)
+	env_res.ambient_light_energy = 0.85
+	env_res.adjustment_enabled = true
+	env.environment = env_res; add_child(env)
+
+func _arena_lighting(arena_id: String) -> void:
+	# MaliCavern read near-black under the default rig (dark purple rock,
+	# bright blue sky behind). Brighten sun+ambient, add a violet fill,
+	# deepen the sky to cave purple, lift exposure a touch. Every other
+	# arena resets to the default rig.
+	if arena_id == "MaliCavern":
+		sun_light.light_energy = 1.8
+		fill_light.light_energy = 2.2
+		env_res.background_color = Color(0.16, 0.12, 0.30)
+		env_res.ambient_light_color = Color(0.72, 0.68, 0.88)
+		env_res.ambient_light_energy = 1.50
+		env_res.adjustment_brightness = 1.18
+		env_res.adjustment_contrast = 1.02
+		env_res.adjustment_saturation = 1.10
+	else:
+		sun_light.light_energy = 1.25
+		fill_light.light_energy = 0.0
+		env_res.background_color = Color(0.35, 0.55, 0.8)
+		env_res.ambient_light_color = Color(0.6, 0.65, 0.75)
+		env_res.ambient_light_energy = 0.85
+		env_res.adjustment_brightness = 1.0
+		env_res.adjustment_contrast = 1.0
+		env_res.adjustment_saturation = 1.0
 
 func _build_arena(idx: int) -> void:
 	sel_arena = idx
 	var cam_cfg: Array = ARENA_CAM[ARENAS[idx][0]]
 	bound_x = cam_cfg[4]
+	_arena_lighting(ARENAS[idx][0])
 	if camera: camera.fov = cam_cfg[3]
 	for c in arena_root.get_children(): c.queue_free()
 	# ground collision always (arena GLB is visual; Unity StageDress equivalent)
@@ -326,14 +390,52 @@ func _build_arena(idx: int) -> void:
 				2.0 - (a.position.z + a.size.z))
 			print("PORT arena ", ARENAS[idx][0], " no StreetFloor aabb=", _model_aabb(inst).size)
 	else:
-		print("PORT arena missing GLB ", path)
+		_missing_asset(path)
+
+func _missing_asset(path: String) -> void:
+	# Clear, actionable message (assets are not in the GitHub repo;
+	# download assets/ per ASSETS.md / R2 manifest into project root).
+	var msg := "MISSING ASSET: %s — download assets/ per ASSETS.md (R2 manifest) into the project root, then re-import." % path
+	printerr(msg)
+	print(msg)
+	if hud.has("center") and hud.center: hud.center.text = "MISSING ASSET — see console / ASSETS.md"
+
+func _ground_fighter(f: Dictionary) -> void:
+	# New Meshy Fighting_Idle (Idle) is grounded/upright on its own; only
+	# a small per-fighter idle_drop if its lowest toe bone still floats.
+	# The remaining shared-bank clips (Walk/Hit/Strafe/Launch...) still
+	# float by the old amount, kept in SHARED_GROUND_DROP. Erica/Gina/
+	# Milky use their own clips and are already grounded.
+	if f.id in ["Erica", "Gina", "Milky"]: return
+	f.ground_drop = float(SHARED_GROUND_DROP.get(f.id, 0.0))
+	var skel := _find_skeleton(f.model)
+	if not skel or not f.anim or not f.anim.has_animation("Idle"): return
+	var min_y := 1e9
+	var ilen: float = f.anim.get_animation("Idle").length
+	for frac in [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]:
+		f.anim.play("Idle"); f.anim.seek(frac * ilen, true)
+		for bn in ["LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
+			for i in skel.get_bone_count():
+				if skel.get_bone_name(i).ends_with(bn):
+					var y: float = (skel.global_transform * skel.get_bone_global_pose(i).origin).y
+					min_y = minf(min_y, y)
+	if min_y < 1e8:
+		# Signed: most fighters float a touch, MaliceKing's long legs sink
+		# below ground in the retarget and need raising instead.
+		f.idle_drop = clampf(min_y - 0.10, -0.55, 0.55)
+		print("PORT ground ", f.id, " shared_drop=", snappedf(f.ground_drop, 0.01),
+			" idle_min_y=", snappedf(min_y, 0.01), " idle_drop=", snappedf(f.idle_drop, 0.01))
 
 func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	var root := CharacterBody3D.new(); root.position = pos; add_child(root)
 	var cap_shape := CollisionShape3D.new(); var cap := CapsuleShape3D.new()
 	cap.radius = 0.35; cap.height = 1.6; cap_shape.shape = cap
 	cap_shape.position = Vector3(0, 0.85, 0); root.add_child(cap_shape)
-	var model: Node3D = load(_fighter_path(id)).instantiate()
+	var fpath := _fighter_path(id)
+	if not ResourceLoader.exists(fpath):
+		_missing_asset(fpath)
+		fpath = "res://assets/erica.glb"  # fallback so the game still runs
+	var model: Node3D = load(fpath).instantiate()
 	model.scale = Vector3.ONE * _fighter_scale(id)
 	root.add_child(model)
 	var anim := _find_anim(model)
@@ -354,15 +456,13 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	var hts := CollisionShape3D.new(); var hsph := SphereShape3D.new(); hsph.radius = 0.68
 	hts.shape = hsph; hts.position = Vector3(0, 1.5, 1.15)  # local +Z = facing dir (root profile-rotated); hts.disabled = true
 	hit.add_child(hts); root.add_child(hit)
-	var label := Label3D.new(); label.text = _roster_entry(id)[1].to_upper()
-	label.position = Vector3(0, 3.55, 0); label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.font_size = 64; label.modulate = Color(1, 0.85, 0.4) if not is_player else Color(0.6, 1, 0.7)
-	root.add_child(label)
+	# No floating Label3D name (Visual Mastery): names live in the HUD.
 	var f := {"id": id, "root": root, "model": model, "anim": anim, "map": _anim_map(id),
 		"hp": 100.0, "data": 0.0, "facing": 1.0 if is_player else -1.0,
 		"state": "Idle", "lock": 0.0, "hurt": hurt, "hit": hit, "hit_shape": hts,
 		"chain": 0, "chain_timer": 0.0, "last_move": "", "vy": 0.0,
-		"is_player": is_player, "weapon": null, "weapons": [], "board": {}, "board_state": ""}
+		"is_player": is_player, "ground_drop": 0.0, "idle_drop": 0.0, "weapon": null, "weapons": [], "board": {}, "board_state": ""}
+	_ground_fighter(f)
 	_mount_weapon(f)
 	_play(f, "idle")
 	return f
@@ -393,7 +493,8 @@ func _mount_weapon(f: Dictionary) -> void:
 	var skel := _find_skeleton(f.model)
 	for weapon in mounts:
 		var path := "res://assets/port/weapons/%s.glb" % weapon
-		if not ResourceLoader.exists(path): continue
+		if not ResourceLoader.exists(path):
+			_missing_asset(path); continue
 		var fit: Array = WEAPON_FIT.get(weapon, ["RightHand",0.95,Vector3.ZERO,Vector3.ZERO])
 		var w: Node3D = load(path).instantiate()
 		if fit[0] == "Root":
@@ -527,18 +628,35 @@ func _process(delta: float) -> void:
 		_update_board(p1, delta)
 		_update_board(cpu, delta)
 
+const MESHY_CLIPS := ["Idle","VolumeClick","ShortSonicJab","BarrierRaise","BassUpper",
+	"StereoSweep","VoidHowl","ReadyChop","LeadPalm","ReverseChop","LowRoundhouse",
+	"JumpKnee","NeckChopFinish","BoardDraw","GrindDash","KickflipStrike",
+	"RailUpper","ShieldSpin","CometSlam","KnuckleCock","Jab","Cross",
+	"BlasterShot","SpikeGuard","MagmaUpper"]
+
+func _apply_ground(f: Dictionary, clip: String) -> void:
+	if not f.model: return
+	if clip == "Idle":
+		f.model.position.y = -float(f.get("idle_drop", 0.0))
+	elif clip in MESHY_CLIPS:
+		f.model.position.y = 0.0
+	else:
+		f.model.position.y = -float(f.get("ground_drop", 0.0))
+
 func _play(f: Dictionary, key: String, blend := 0.12) -> bool:
 	var ap: AnimationPlayer = f.anim
 	if not ap: return false
 	var n: String = f.map.get(key, "")
 	if n == "" or not ap.has_animation(n): return false
 	if ap.current_animation != n: ap.play(n, blend)
+	_apply_ground(f, n)
 	return true
 
 func _play_named(f: Dictionary, n: String, blend := 0.1) -> bool:
 	var ap: AnimationPlayer = f.anim
 	if not ap or not ap.has_animation(n): return false
 	if ap.current_animation != n: ap.play(n, blend)
+	_apply_ground(f, n)
 	return true
 
 # ---------- HUD / select ----------
@@ -554,58 +672,91 @@ func _label(layer: CanvasLayer, pos: Vector2, size: int, text := "") -> Label:
 	layer.add_child(l); return l
 
 func _build_hud() -> void:
-	var layer := CanvasLayer.new(); add_child(layer)
+	hud_layer = CanvasLayer.new(); add_child(hud_layer)
+	var layer := hud_layer
 	hud.p1_bar = _bar(layer, Vector2(30, 24), Color(0.25, 0.9, 0.4))
 	hud.cpu_bar = _bar(layer, Vector2(830, 24), Color(0.95, 0.35, 0.25))
 	hud.p1_data = _bar(layer, Vector2(30, 52), Color(0.45, 0.9, 1.0), 300)
 	hud.cpu_data = _bar(layer, Vector2(950, 52), Color(0.45, 0.9, 1.0), 300)
 	hud.p1_name = _label(layer, Vector2(30, 80), 24, "")
 	hud.cpu_name = _label(layer, Vector2(1100, 80), 24, "")
-	hud.timer = _label(layer, Vector2(600, 14), 44, "99")
-	hud.rounds = _label(layer, Vector2(430, 66), 20, "")
-	hud.center = _label(layer, Vector2(400, 280), 56, "")
+	hud.timer = _label(layer, Vector2(612, 10), 44, "99")
+	hud.rounds = _label(layer, Vector2(290, 110), 20, "")
+	hud.rounds.size = Vector2(700, 26)
+	hud.rounds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.center = _label(layer, Vector2(0, 250), 56, "")
+	hud.center.size = Vector2(1280, 70)
+	hud.center.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.center.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	hud.center.add_theme_constant_override("outline_size", 12)
+	# Win banner: dark band + huge centered "ERICA WINS!" + sub-line.
+	hud.banner_bg = ColorRect.new()
+	hud.banner_bg.position = Vector2(0, 262); hud.banner_bg.size = Vector2(1280, 150)
+	hud.banner_bg.color = Color(0.02, 0.02, 0.06, 0.78)
+	hud.banner_bg.visible = false; layer.add_child(hud.banner_bg)
+	hud.banner = _label(layer, Vector2(0, 278), 84, "")
+	hud.banner.size = Vector2(1280, 100)
+	hud.banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.banner.add_theme_color_override("font_color", Color(1.0, 0.85, 0.25))
+	hud.banner.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	hud.banner.add_theme_constant_override("outline_size", 16)
+	hud.banner_sub = _label(layer, Vector2(0, 380), 28, "")
+	hud.banner_sub.size = Vector2(1280, 36)
+	hud.banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.banner_sub.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	hud.banner_sub.add_theme_constant_override("outline_size", 8)
 	hud.combo = _label(layer, Vector2(1080, 140), 36, "")
-	hud.move = _label(layer, Vector2(30, 140), 26, "")
+	hud.move = _label(layer, Vector2(30, 146), 26, "")
 	hud.help = _label(layer, Vector2(30, 672), 16,
 		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) F9 dummy V arena R restart Esc select")
 
 func _build_select() -> void:
 	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
 	var bg := ColorRect.new(); bg.size = Vector2(1280, 720)
-	bg.color = Color(0.05, 0.06, 0.1, 0.92); select_layer.add_child(bg)
-	_label(select_layer, Vector2(330, 24), 52, "DIGITAL DELTA")
-	_label(select_layer, Vector2(430, 88), 24, "Data Clash — Godot port candidate")
+	bg.color = Color(0.05, 0.06, 0.1, 0.97); select_layer.add_child(bg)
+	var title := _label(select_layer, Vector2(0, 8), 54, "DIGITAL DELTA")
+	title.size = Vector2(1280, 64)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_color_override("font_color", Color(0.55, 1.0, 0.65))
+	title.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	title.add_theme_constant_override("outline_size", 10)
+	var subtitle := _label(select_layer, Vector2(0, 72), 22, "Data Clash — Godot port")
+	subtitle.size = Vector2(1280, 28)
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var story_btn := Button.new(); story_btn.text = "STORY (Erica/Jeremy vs Milky)"
-	story_btn.position = Vector2(180, 130); story_btn.size = Vector2(380, 44)
+	story_btn.position = Vector2(180, 104); story_btn.size = Vector2(380, 38)
 	story_btn.pressed.connect(func() -> void: _set_game_mode("Story"))
-	select_layer.add_child(story_btn)
+	select_layer.add_child(story_btn); sel_mode_btns["Story"] = story_btn
 	var versus_btn := Button.new(); versus_btn.text = "VERSUS (any of 25)"
-	versus_btn.position = Vector2(700, 130); versus_btn.size = Vector2(380, 44)
+	versus_btn.position = Vector2(700, 104); versus_btn.size = Vector2(380, 38)
 	versus_btn.pressed.connect(func() -> void: _set_game_mode("Versus"))
-	select_layer.add_child(versus_btn)
-	_label(select_layer, Vector2(60, 190), 20, "PLAYER 1")
-	_label(select_layer, Vector2(700, 190), 20, "CPU")
+	select_layer.add_child(versus_btn); sel_mode_btns["Versus"] = versus_btn
+	_label(select_layer, Vector2(60, 150), 20, "PLAYER 1")
+	_label(select_layer, Vector2(700, 150), 20, "CPU")
 	for i in ROSTER.size():
 		var id: String = ROSTER[i][0]
 		var b1 := Button.new(); b1.text = ROSTER[i][1]
-		b1.position = Vector2(60 + (i % 3) * 190, 220 + (i / 3) * 40); b1.size = Vector2(180, 34)
+		b1.position = Vector2(60 + (i % 3) * 190, 178 + (i / 3) * 30); b1.size = Vector2(180, 26)
 		b1.pressed.connect(func() -> void: _pick_p1(id))
-		select_layer.add_child(b1)
+		select_layer.add_child(b1); sel_p1_btns[id] = b1
 		var b2 := Button.new(); b2.text = ROSTER[i][1]
-		b2.position = Vector2(700 + (i % 3) * 180, 220 + (i / 3) * 40); b2.size = Vector2(170, 34)
+		b2.position = Vector2(700 + (i % 3) * 180, 178 + (i / 3) * 30); b2.size = Vector2(170, 26)
 		b2.pressed.connect(func() -> void: _pick_cpu(id))
-		select_layer.add_child(b2)
+		select_layer.add_child(b2); sel_cpu_btns[id] = b2
 	for i in ARENAS.size():
 		var ab := Button.new(); ab.text = ARENAS[i][1]
-		ab.position = Vector2(60 + (i % 5) * 240, 600 + (i / 5) * 40); ab.size = Vector2(230, 34)
+		ab.position = Vector2(60 + (i % 5) * 240, 552 + (i / 5) * 36); ab.size = Vector2(230, 30)
 		var idx := i
 		ab.pressed.connect(func() -> void: sel_arena = idx; _refresh_select())
-		select_layer.add_child(ab)
+		select_layer.add_child(ab); sel_arena_btns.append(ab)
 	var start := Button.new(); start.text = "START FIGHT"
-	start.position = Vector2(520, 520); start.size = Vector2(240, 52)
+	start.position = Vector2(520, 490); start.size = Vector2(240, 46)
 	start.pressed.connect(_start_fight)
 	select_layer.add_child(start)
-	select_info = _label(select_layer, Vector2(330, 480), 24, "")
+	_style_button(start, Color(0.16, 0.55, 0.25), Color.WHITE)
+	select_info = _label(select_layer, Vector2(290, 456), 24, "")
+	select_info.size = Vector2(700, 30)
+	select_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_refresh_select()
 
 func _set_game_mode(m: String) -> void:
@@ -627,10 +778,35 @@ func _pick_cpu(id: String) -> void:
 		return
 	sel_cpu = id; _refresh_select()
 
+func _style_button(b: Button, bg: Color, fg: Color) -> void:
+	var sb := StyleBoxFlat.new(); sb.bg_color = bg
+	sb.corner_radius_top_left = 6; sb.corner_radius_top_right = 6
+	sb.corner_radius_bottom_left = 6; sb.corner_radius_bottom_right = 6
+	sb.border_color = fg; sb.set_border_width_all(2)
+	b.add_theme_stylebox_override("normal", sb)
+	b.add_theme_stylebox_override("hover", sb)
+	b.add_theme_stylebox_override("pressed", sb)
+	b.add_theme_color_override("font_color", fg)
+	b.add_theme_color_override("font_hover_color", fg)
+
 func _refresh_select() -> void:
 	if select_info:
 		select_info.text = "%s:  %s  vs  %s   @  %s" % [game_mode,
 			_roster_entry(sel_p1)[1], _roster_entry(sel_cpu)[1], ARENAS[sel_arena][1]]
+	# Highlight the current picks so the selection reads at a glance:
+	# P1 green, CPU red, arena gold, mode cyan; everything else dim.
+	for id in sel_p1_btns:
+		if id == sel_p1: _style_button(sel_p1_btns[id], Color(0.16, 0.65, 0.28), Color.WHITE)
+		else: _style_button(sel_p1_btns[id], Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
+	for id in sel_cpu_btns:
+		if id == sel_cpu: _style_button(sel_cpu_btns[id], Color(0.72, 0.20, 0.16), Color.WHITE)
+		else: _style_button(sel_cpu_btns[id], Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
+	for i in sel_arena_btns.size():
+		if i == sel_arena: _style_button(sel_arena_btns[i], Color(0.85, 0.62, 0.10), Color.BLACK)
+		else: _style_button(sel_arena_btns[i], Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
+	for m in sel_mode_btns:
+		if m == game_mode: _style_button(sel_mode_btns[m], Color(0.10, 0.45, 0.62), Color.WHITE)
+		else: _style_button(sel_mode_btns[m], Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
 
 func _start_fight() -> void:
 	if not p1.is_empty(): p1.root.queue_free()
@@ -643,13 +819,16 @@ func _start_fight() -> void:
 	_reset_round_state()
 	mode = "fight"
 	select_layer.visible = false
+	hud_layer.visible = true
 	hud.p1_name.text = _roster_entry(sel_p1)[1].to_upper()
 	hud.cpu_name.text = _roster_entry(sel_cpu)[1].to_upper()
 	print("PORT fight ", sel_p1, " vs ", sel_cpu, " @ ", ARENAS[sel_arena][0], " ", game_mode)
 
 func _reset_round_state() -> void:
 	p1.hp = 100.0; cpu.hp = 100.0; timer_left = 99.0; round_over = false
-	combo = 0; hud.center.text = ""; hud.combo.text = ""
+	combo = 0; hud.center.text = ""; hud.combo.text = ""; hud.move.text = ""
+	if hud.has("banner"):
+		hud.banner.text = ""; hud.banner_sub.text = ""; hud.banner_bg.visible = false
 
 func _start_round() -> void:
 	round_num += 1
@@ -774,14 +953,21 @@ func _end_round(player_won: bool, reason: String) -> void:
 	round_over = true
 	if player_won: p1_rounds += 1
 	else: cpu_rounds += 1
-	hud.center.text = reason + "  " + (_roster_entry(sel_p1)[1] if player_won else _roster_entry(sel_cpu)[1]).to_upper()
+	var winner: String = str(_roster_entry(sel_p1)[1] if player_won else _roster_entry(sel_cpu)[1]).to_upper()
+	hud.center.text = ""
+	hud.banner.text = winner + " WINS!"
+	hud.banner_bg.visible = true
 	print("PORT round_end won=", player_won, " score=", p1_rounds, "-", cpu_rounds)
 	if p1_rounds >= 2 or cpu_rounds >= 2:
 		match_over = true
-		hud.center.text += "  WINS MATCH — R restart / Esc select"
-	elif not test_mode and not demo_mode:
-		await get_tree().create_timer(2.0).timeout
-		_start_round()
+		hud.banner_sub.text = "%s — %s wins the match  •  R restart / Esc select" % [reason, winner]
+	else:
+		hud.banner_sub.text = "%s — Round %d  •  %s %d — %d %s" % [reason, round_num,
+			_roster_entry(sel_p1)[1].to_upper(), p1_rounds, cpu_rounds,
+			_roster_entry(sel_cpu)[1].to_upper()]
+		if not test_mode and not demo_mode:
+			await get_tree().create_timer(2.0).timeout
+			_start_round()
 
 # ---------- AI (Unity FightMatch.Think port) ----------
 func _think() -> Dictionary:
@@ -863,7 +1049,7 @@ func _physics_process(delta: float) -> void:
 		if Input.is_physical_key_pressed(KEY_R):
 			p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false; _start_round()
 		if Input.is_physical_key_pressed(KEY_ESCAPE):
-			mode = "select"; select_layer.visible = true; _refresh_select()
+			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select()
 		if Input.is_physical_key_pressed(KEY_F9) and p1.lock <= 0.0:
 			training_dummy = not training_dummy; p1.lock = 0.4
 			print("PORT training dummy ", training_dummy)
@@ -1158,6 +1344,35 @@ func _run_tests() -> void:
 		and _move_set("Nate").special[0] == "Fist Burst"
 		and _move_set("Thema").special[0] == "Skate Plant"
 		and _move_set("Gina").special[0] == "Blade Rise")
+	# --- idle/visual patch: Meshy Fighting_Idle + banner + no Label3D ---
+	sel_p1 = "Ramon"; sel_cpu = "Simon"; sel_arena = 7
+	_start_fight()
+	await get_tree().create_timer(0.4).timeout
+	_check("ramon new idle length ~3s", p1.anim.get_animation("Idle").length > 2.8)
+	_check("simon anims still 16", cpu.anim.get_animation_list().size() == 16)
+	_check("idle_drop small", absf(float(p1.idle_drop)) < 0.30 and absf(float(cpu.idle_drop)) < 0.30)
+	_check("shared drop kept", absf(float(cpu.ground_drop) - 0.52) < 0.01)
+	_play(p1, "idle")
+	_check("idle grounded offset", absf(p1.model.position.y + float(p1.idle_drop)) < 0.001)
+	_play_named(p1, "Walk", 0.0)
+	_check("walk shared drop offset", absf(p1.model.position.y + float(p1.ground_drop)) < 0.001)
+	var label3d_found := false
+	for n in p1.root.get_children() + cpu.root.get_children():
+		if n is Label3D: label3d_found = true
+	_check("no floating Label3D names", not label3d_found)
+	_check("mali lighting bright", fill_light.light_energy > 1.0 and env_res.ambient_light_energy > 1.2)
+	p1_rounds = 1; round_over = false
+	_end_round(true, "K.O.")
+	_check("win banner RAMON WINS!", hud.banner.text == "RAMON WINS!" and hud.banner_bg.visible)
+	_check("win banner sub match", hud.banner_sub.text.contains("wins the match"))
+	p1_rounds = 0; cpu_rounds = 0; round_over = false; match_over = false
+	_reset_round_state()
+	_check("banner cleared on reset", hud.banner.text == "" and not hud.banner_bg.visible)
+	# select highlight state
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4; _refresh_select()
+	var sb: StyleBoxFlat = sel_p1_btns["Erica"].get_theme_stylebox("normal")
+	var sb2: StyleBoxFlat = sel_p1_btns["Ramon"].get_theme_stylebox("normal")
+	_check("select highlight p1", sb.bg_color.g > 0.5 and sb2.bg_color.g < 0.2)
 	# screenshot: Erica vs Simon @ BurgerBell, katana combo
 	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4
 	_start_fight()
@@ -1176,6 +1391,58 @@ func _run_tests() -> void:
 	print("PORT_TEST DONE failures=", test_failures)
 	get_tree().quit(1 if test_failures > 0 else 0)
 
+
+func _win_shot() -> void:
+	await get_tree().create_timer(0.4).timeout
+	p1.root.position = Vector3(-1.1, 0.05, 0); cpu.root.position = Vector3(1.0, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0
+	p1.root.rotation.y = PI / 2.0; cpu.root.rotation.y = -PI / 2.0
+	_play(p1, "idle"); _play(cpu, "idle")
+	for i in 30: _update_camera(0.05)
+	p1_rounds = 1
+	_end_round(true, "K.O.")
+	await _save_shot("res://screenshot-win.png")
+	get_tree().quit(0)
+
+func _idle_lineup() -> void:
+	# Shared-bank cast in the new Meshy Fighting_Idle, facing camera.
+	select_layer.visible = false; hud_layer.visible = false
+	_build_arena(4)  # BurgerBell
+	var ids := ["Ramon", "Simon", "Thema", "Jeremy", "Nate", "MaliceKing"]
+	for i in ids.size():
+		var f := _make_fighter(ids[i], Vector3(-5.0 + i * 2.0, 0, 0), i % 2 == 0)
+		f.root.rotation.y = 0.0
+		_play(f, "idle")
+		if f.anim: f.anim.seek(0.7, true)
+		_update_board(f, 1.0, true)
+	camera.global_position = Vector3(0, 1.9, 7.6)
+	camera.look_at(Vector3(0, 1.35, 0))
+	await _save_shot("res://screenshot-idle-lineup.png")
+	get_tree().quit(0)
+
+func _run_reel() -> void:
+	# 1280x720 movie-capture sequence: Mali idle -> combo -> win banner.
+	p1.root.position = Vector3(-1.4, 0.05, 0); cpu.root.position = Vector3(1.2, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0
+	p1.root.rotation.y = PI / 2.0; cpu.root.rotation.y = -PI / 2.0
+	for i in 30: _update_camera(0.05)
+	_play(p1, "idle"); _play(cpu, "idle")
+	await get_tree().create_timer(2.2).timeout
+	p1.root.position = Vector3(-0.8, 0.05, 0)
+	for i in 3:
+		p1.lock = 0.0; _attack(p1, cpu, false)
+		await get_tree().create_timer(0.85).timeout
+	_play(p1, "idle"); _play(cpu, "idle")
+	await get_tree().create_timer(1.2).timeout
+	p1_rounds = 1; round_over = false
+	_end_round(true, "K.O.")
+	await get_tree().create_timer(2.0).timeout
+	print("REEL DONE")
+	get_tree().quit(0)
+
+func _select_shot() -> void:
+	await _save_shot("res://screenshot-select.png")
+	get_tree().quit(0)
 
 func _run_board_demo() -> void:
 	# Thema Meshy skate chain with board tracking, for movie capture.
@@ -1201,6 +1468,11 @@ func _run_board_demo() -> void:
 
 func _run_demo() -> void:
 	await get_tree().create_timer(1.0).timeout
+	for i in 30: _update_camera(0.05)
+	_play(p1, "idle"); _play(cpu, "idle")
+	await _save_shot("res://screenshot-demo.png")
+	if "--shot-only" in OS.get_cmdline_user_args():
+		get_tree().quit(0); return
 	p1.root.position = Vector3(-1.0, 0.05, 0); cpu.root.position = Vector3(1.0, 0, 0)
 	p1.facing = 1.0
 	_attack(p1, cpu, false)
