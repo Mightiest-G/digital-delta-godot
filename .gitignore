@@ -1,0 +1,10 @@
+.godot/
+assets/
+*.glb
+*.fbx
+*.png
+*.jpg
+*.jpeg
+*.import
+.env
+.env.*

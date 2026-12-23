@@ -1,0 +1,1211 @@
+extends Node3D
+## Digital Delta — Godot port candidate (Unity content port, phase 2).
+## Phase 2: per-fighter combo chains (Jeremy void / Gina gladius / Thema
+## skate / Nate gamma 6-step Unity controllers), FighterMoves families for
+## the rest, per-weapon orientation fit, per-arena camera framing.
+## 25 roster, 10 arenas, 12 weapons, Story/Versus select, DATA gauge HUD,
+## Area3D hit/hurt volumes (Unity HitCombat), AI Think (Unity FightMatch),
+## rounds/timer/block kept from shipped Godot (ahead of Unity).
+## CANDIDATE ONLY — shipped godot-digital-delta-fight untouched.
+const BOUND_X := 8.0
+const WALK_SPEED := 3.0
+const RUN_SPEED := 6.5
+const TURN_CAP := deg_to_rad(720.0)
+# id, label, height_m (Unity Roster.cs), weapon, story_lead
+const ROSTER := [
+ ["Erica","Erica",1.65,"",true],["EricaCombat","Erica Combat",1.65,"EricaSword",false],
+ ["Jeremy","Jeremy",1.78,"JeremyBoombox",true],["Gina","Gina",1.62,"",false],
+ ["GinaPurple","Gina Purple",1.62,"",false],["Thema","Thema",1.64,"ThemaBoard",false],
+ ["Nate","Nate",1.88,"NateGun",false],["Milky","Milky",1.35,"",false],
+ ["Ramon","Ramon",1.78,"RamonTablet",false],["Lyon","Lyon",1.80,"LyonSword",false],
+ ["Pink","Pink",1.68,"PinkChain",false],["Damon","Damon",1.82,"",false],
+ ["Mobius","Mobius",1.85,"",false],["Nefarious","Nefarious",1.83,"",false],
+ ["Simon","Simon",1.76,"SimonStaff",false],["Gordan","Gordan",1.84,"GordanGloves",false],
+ ["Eric","Eric",1.70,"",false],["Monica","Monica",1.70,"",false],
+ ["Natrena","Natrena",1.72,"",false],["Oscur","Oscur",1.60,"",false],
+ ["Chronos","Chronos",1.88,"",false],["MaliceKing","Malice King",1.90,"MaliceBlade",false],
+ ["JeremyData","Jeremy Data",1.78,"JeremyBoombox",false],
+ ["ThemaBase","Thema Base",1.64,"ThemaYellowBoard",false],
+ ["NateBase","Nate Base",1.88,"NateGun",false]]
+const ARENAS := [
+ ["SuburbanStreet","Suburban Street"],["Classroom2B","Classroom 2-B"],
+ ["OakTreePark","Oak Tree Park"],["DigitalWarehouse","Digital Warehouse"],
+ ["BurgerBell","Burger Bell"],["SchoolCourtyard","School Courtyard"],
+ ["RoarHandDojo","Roar Hand Dojo"],["MaliCavern","Mali Cavern"],
+ ["EclipseSky","Eclipse Sky Arena"],["BriefingRoom","HQ Briefing Room"]]
+const WEAPONS := ["EricaSword","JeremyBoombox","ThemaBoard","ThemaYellowBoard",
+ "NateGun","SimonStaff","RamonMouse","RamonTablet","LyonSword","PinkChain",
+ "GordanGloves","MaliceBlade"]
+# Per-arena camera framing (Unity FrameMeshArena/FitArenaScale port):
+# dist_mul, cam_height, look_y, fov, bound_x, arena_center_z. Tall/huge arenas pull back+up.
+const ARENA_CAM := {
+ "SuburbanStreet":[1.05,1.7,1.5,62.0,8.5,-2.0],"Classroom2B":[0.92,1.6,1.45,58.0,7.0,-5.0],
+ "OakTreePark":[1.08,1.8,1.55,62.0,8.5,-2.0],"DigitalWarehouse":[1.12,1.9,1.6,64.0,8.5,-7.0],
+ "BurgerBell":[1.0,1.55,1.45,60.0,8.0,-1.0],"SchoolCourtyard":[1.08,1.75,1.55,62.0,8.5,-3.0],
+ "RoarHandDojo":[0.92,1.6,1.45,58.0,7.0,-4.0],"MaliCavern":[1.05,1.7,1.5,62.0,8.0,-7.0],
+ "EclipseSky":[1.25,2.1,1.7,66.0,9.0,-9.0],"BriefingRoom":[0.9,1.6,1.45,58.0,6.5,-5.0]}
+# Per-weapon fit: bone, world longest m, rotation deg (bone-local), offset m.
+# Weapon GLBs run long-axis -Z from grip at origin (board centered, yellow
+# board +Y). Unity WeaponMount: hand +Y wrist->fingers, grip 5cm along +Y,
+# board at feet. Rotations tuned from phase2 weapon sheet renders.
+const WEAPON_FIT := {
+ "EricaSword":["RightHand",1.55,Vector3(0,0,0),Vector3(0,0.05,0.02)],
+ "JeremyBoombox":["RightHand",0.85,Vector3(90,0,0),Vector3(0,0.08,0.05)],
+ "ThemaBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.25,0.10)],
+ "ThemaYellowBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.32,0.10)],
+ "NateGun":["RightHand",0.95,Vector3(0,0,0),Vector3(0,0.10,0.06)],
+ "SimonStaff":["RightHand",2.15,Vector3(0,0,0),Vector3(0,0.05,0.02)],
+ "RamonMouse":["RightHand",0.45,Vector3(90,0,0),Vector3(0,0.08,0.04)],
+ "RamonTablet":["LeftHand",0.65,Vector3(0,0,0),Vector3(0,0.08,0.03)],
+ "LyonSword":["RightHand",1.65,Vector3(0,90,0),Vector3(0,0.05,0.02)],
+ "PinkChain":["RightHand",1.45,Vector3(0,0,0),Vector3(0,0.05,0.02)],
+ "GordanGloves":["RightHand",0.75,Vector3(90,0,0),Vector3(0,0.08,0.04)],
+ "MaliceBlade":["RightHand",1.80,Vector3(0,0,0),Vector3(0,0.05,0.02)]}
+# Move step: [name, dmg(Unity/100, HP=100), knock, launch, lunge, radius,
+# duration, hop]. Chains verbatim from Unity combo controllers.
+const CHAINS := {
+ "Jeremy":[["Volume Click",2.8,2.2,0.3,1.4,0.36,0.32,0],["Short Sonic Jab",4.2,3.1,0.5,3.4,0.34,0.34,0],
+  ["Barrier Raise",1.8,3.4,0.2,0.4,0.85,0.78,0],["Bass Upper",7.6,3.2,7.2,2.2,0.40,0.46,2.4],
+  ["Stereo Sweep",6.8,5.4,1.4,4.6,0.72,0.50,0],["Void Howl",11.2,6.5,3.8,1.1,1.55,0.78,0]],
+ "Gina":[["Ready Chop",3.2,2.4,0.4,1.6,0.30,0.30,0],["Lead Palm",2.8,2.8,0.3,2.8,0.30,0.32,0],
+  ["Reverse Chop",5.2,3.6,0.8,3.2,0.32,0.36,0],["Low Roundhouse",6.4,4.8,1.2,3.8,0.40,0.44,0],
+  ["Jump Knee",8.6,3.6,5.4,3.4,0.38,0.52,6.2],["Neck Chop Finish",10.4,5.2,3.2,2.6,0.36,0.48,0]],
+ "Thema":[["Board Draw",2.6,2.2,0.3,1.2,0.34,0.36,0],["Grind Dash",5.6,4.6,0.8,9.5,0.46,0.48,0],
+  ["Kickflip Strike",6.8,3.8,2.4,3.6,0.40,0.40,0],["Rail Upper",7.8,3.2,7.4,2.4,0.40,0.44,3.2],
+  ["Shield Spin",7.2,4.2,1.6,2.8,0.90,0.56,0],["Comet Slam",12.4,5.6,8.2,2.2,0.72,0.62,7.4]],
+ "Nate":[["Knuckle Cock",2.2,1.8,0.2,0.8,0.28,0.28,0],["Jab",3.8,2.6,0.4,2.8,0.30,0.26,0],
+  ["Cross",5.4,3.8,0.8,3.6,0.32,0.30,0],["Blaster Shot",7.0,5.2,1.1,0.6,1.35,0.38,0],
+  ["Spike Guard",2.6,3.6,0.4,1.4,0.42,0.40,0],["Magma Upper",11.8,3.4,8.4,2.4,0.48,0.50,3.6]]}
+# FighterMoves families: 3 light chain + heavy + special (Unity verbatim).
+const FAMILY_MOVES := {
+ "brawler":[["Brawl Jab",2.8,2.2,0.3,2.0,0.34,0.40,0],["Brawl Hook",4.6,3.4,0.6,2.8,0.34,0.42,0],
+  ["Brawl Upper",6.2,3.2,2.4,1.2,0.34,0.45,0],["Brawl Slap",7.0,4.2,0.8,1.6,0.40,0.55,0],
+  ["Brawl Shove",8.8,5.4,1.6,0.8,0.55,0.60,0]],
+ "caster":[["Cast Flick",2.6,2.0,0.2,1.2,0.34,0.40,0],["Cast Line",4.2,3.0,0.4,1.4,0.34,0.42,0],
+  ["Cast Shield",4.8,3.6,0.3,0.4,0.50,0.50,0],["Cast Upper",6.4,3.0,3.2,1.6,0.40,0.55,0],
+  ["Cast Howl",9.6,5.8,2.2,0.8,0.80,0.65,0]],
+ "blade":[["Blade Chop",3.0,2.4,0.4,1.8,0.34,0.40,0],["Blade Palm",4.4,3.2,0.5,2.2,0.34,0.42,0],
+  ["Blade Back",6.0,3.8,0.8,1.6,0.34,0.45,0],["Blade Thrust",7.6,4.4,1.0,2.4,0.40,0.55,0],
+  ["Blade Rise",9.8,3.4,4.2,1.2,0.55,0.60,3.0]],
+ "skater":[["Skate Crouch",2.5,2.2,0.3,2.4,0.34,0.40,0],["Skate Knee",4.8,3.4,1.4,3.2,0.34,0.42,0],
+  ["Skate Rail",6.0,3.2,2.8,1.4,0.34,0.45,0],["Skate Check",7.2,4.6,0.6,2.0,0.40,0.55,0],
+  ["Skate Plant",8.6,4.0,1.2,0.8,0.55,0.60,0]],
+ "fists":[["Fist Jab",2.4,2.0,0.2,2.2,0.34,0.38,0],["Fist Cross",4.6,3.6,0.6,2.6,0.34,0.42,0],
+  ["Fist Aim",5.2,3.8,0.4,0.6,0.60,0.48,0],["Fist Hook",7.0,4.0,1.2,1.8,0.40,0.55,0],
+  ["Fist Burst",9.4,4.8,2.6,0.8,0.70,0.60,0]],
+ "gadget":[["Gadget Poke",2.2,1.8,0.2,1.4,0.34,0.38,0],["Gadget Sweep",4.0,3.2,0.4,1.8,0.34,0.42,0],
+  ["Gadget Show",5.2,2.8,0.6,0.6,0.50,0.48,0],["Gadget Tap",6.0,3.4,0.8,1.6,0.40,0.55,0],
+  ["Gadget Burst",8.2,4.6,1.8,0.8,0.65,0.60,0]]}
+const SPECIAL_COLORS := {"caster":Color(0.55,0.4,1.0),"blade":Color(0.3,0.9,0.5),
+ "skater":Color(1.0,0.75,0.25),"fists":Color(1.0,0.45,0.2),"gadget":Color(0.35,0.85,1.0),
+ "brawler":Color(1.0,0.6,0.35)}
+
+var mode := "select"  # select | fight
+var game_mode := "Versus"  # Story | Versus
+var sel_p1 := "Erica"
+var sel_cpu := "Simon"
+var sel_arena := 4  # BurgerBell
+var arena_root: Node3D
+var camera: Camera3D
+var p1: Dictionary = {}
+var cpu: Dictionary = {}
+var hud: Dictionary = {}
+var select_layer: CanvasLayer
+var select_info: Label
+var timer_left := 99.0
+var round_num := 1
+var p1_rounds := 0
+var cpu_rounds := 0
+var round_over := false
+var match_over := false
+var combo := 0
+var combo_timer := 0.0
+var cpu_timer := 1.0
+var cpu_state := "approach"
+var training_dummy := false
+var test_mode := false
+var demo_mode := false
+var board_demo := false
+var test_failures := 0
+var rng := RandomNumberGenerator.new()
+var waves: Array = []
+var bound_x := BOUND_X
+
+func _ready() -> void:
+	rng.randomize()
+	test_mode = "--test" in OS.get_cmdline_user_args()
+	demo_mode = "--demo" in OS.get_cmdline_user_args()
+	board_demo = "--board-demo" in OS.get_cmdline_user_args()
+	if board_demo: demo_mode = true; sel_p1 = "Thema"; sel_cpu = "Nate"; sel_arena = 4
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--p1="): sel_p1 = a.trim_prefix("--p1=")
+		if a.begins_with("--cpu="): sel_cpu = a.trim_prefix("--cpu=")
+		if a.begins_with("--arena="): sel_arena = clampi(int(a.trim_prefix("--arena=")), 0, 9)
+		if a == "--story": game_mode = "Story"
+	_build_lights()
+	arena_root = Node3D.new(); add_child(arena_root)
+	camera = Camera3D.new(); camera.position = Vector3(0, 1.55, 5.5); add_child(camera)
+	camera.look_at(Vector3(0, 1.45, 0))
+	_build_hud()
+	_build_select()
+	if test_mode or demo_mode:
+		_start_fight()
+	print("PORT roster=", ROSTER.size(), " arenas=", ARENAS.size(), " weapons=", WEAPONS.size(), " mode=", mode)
+	if test_mode: _run_tests()
+	if board_demo: _run_board_demo()
+	elif demo_mode: _run_demo()
+
+# ---------- data / assets ----------
+func _roster_entry(id: String) -> Array:
+	for r in ROSTER:
+		if r[0] == id: return r
+	return ROSTER[0]
+
+func _fighter_path(id: String) -> String:
+	match id:
+		"Erica": return "res://assets/erica.glb"
+		"Gina": return "res://assets/gina.glb"
+		"Milky": return "res://assets/milky.glb"
+		_: return "res://assets/port/fighters/%s.glb" % id
+
+func _fighter_scale(id: String) -> float:
+	# Display height = roster height x1.8 (shipped Erica 2.945m / Gina 2.948m).
+	# Raw GLB height = roster height for Unity cast; Erica raw 1.90, Milky 1.35 hunched.
+	match id:
+		"Erica": return 1.55
+		"Gina": return 1.82
+		"Milky": return 2.10
+		_: return 1.8
+
+func _anim_map(id: String) -> Dictionary:
+	match id:
+		"Erica": return {"idle":"Block","walk":"Walking","run":"Running","light":"Katana_Combo",
+			"heavy":"Karen_Combo","hurt":"Hurt_Pierce","block":"Block","dodge":"Dodge_Slash","jump":"Jump","ko":"Hurt_Slam"}
+		"Gina": return {"idle":"Idle","walk":"Walk","run":"Run","light":"PunchCombo",
+			"heavy":"RoundhouseKick","hurt":"Hurt","block":"Block","dodge":"Dodge","jump":"Jump","ko":"Hurt"}
+		"Milky": return {"idle":"Idle","walk":"KnuckleWalk","run":"KnuckleRun","light":"Attack",
+			"heavy":"ChestBeat","hurt":"Hurt","block":"Idle","dodge":"Idle","jump":"Attack","ko":"Hurt"}
+		_: return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"Hit1",
+			"heavy":"Hit5","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+
+func _family(id: String) -> String:
+	# Unity FighterMoves.Family verbatim.
+	if id.begins_with("Thema"): return "skater"
+	if id.begins_with("Nate"): return "fists"
+	if id.begins_with("Jeremy") or id in ["Simon","Chronos","Oscur","Nefarious","Mobius"]:
+		return "caster"
+	if id.begins_with("Gina") or id in ["Lyon","MaliceKing","Pink"]: return "blade"
+	if id in ["Ramon","Monica","Natrena"]: return "gadget"
+	return "brawler"
+
+func _move_set(id: String) -> Dictionary:
+	# {chain:[steps], heavy:step, special:step, family}
+	var fam := _family(id)
+	if CHAINS.has(id):
+		var fm: Array = FAMILY_MOVES[fam]
+		return {"chain": CHAINS[id], "heavy": fm[3], "special": fm[4], "family": fam}
+	if id in ["Erica","EricaCombat"]:
+		return {"chain":[["Draw Sword",6.0,2.4,0.4,1.8,0.40,0.55,0],
+			["Horizontal Slash",6.0,2.8,0.5,2.2,0.40,0.55,0],
+			["Vertical Slash",6.5,3.2,0.8,1.6,0.40,0.55,0]],
+			"heavy":["Overhead Chop",10.0,4.4,1.0,1.6,0.45,0.85,0],
+			"special":["Delta Wave",8.0,4.0,1.2,0.0,0.55,0.60,0],"family":"blade"}
+	if id == "Milky":
+		return {"chain":[["Peel Jab",5.0,2.6,0.3,2.0,0.40,0.55,0],
+			["Split Rush",6.0,3.4,0.6,3.0,0.42,0.55,0],
+			["Cream Flick",6.5,3.6,1.0,1.8,0.45,0.55,0]],
+			"heavy":["Banana Swipe",10.0,5.0,1.4,2.0,0.50,0.85,0],
+			"special":["Custard Wave",8.0,4.6,1.6,0.0,0.60,0.60,0],"family":"brawler"}
+	var fm2: Array = FAMILY_MOVES[fam]
+	return {"chain":[fm2[0],fm2[1],fm2[2]],"heavy":fm2[3],"special":fm2[4],"family":fam}
+
+func _clip_for(f: Dictionary, step_idx: int, step: Array) -> String:
+	# Meshy video-to-motion clips for Jeremy/Gina/Thema/Nate chains;
+	# other Unity cast uses shared bank Hit1-5 / Launch (hop).
+	match f.id:
+		"Erica","EricaCombat":
+			if f.id == "Erica": return "Katana_Combo" if step_idx < 2 else "Karen_Combo"
+			return "Hit%d" % mini(step_idx + 1, 5)
+		"Jeremy":
+			return ["VolumeClick","ShortSonicJab","BarrierRaise","BassUpper","StereoSweep","VoidHowl"][mini(step_idx,5)]
+		"Gina":
+			return ["ReadyChop","LeadPalm","ReverseChop","LowRoundhouse","JumpKnee","NeckChopFinish"][mini(step_idx,5)]
+		"Thema":
+			return ["BoardDraw","GrindDash","KickflipStrike","RailUpper","ShieldSpin","CometSlam"][mini(step_idx,5)]
+		"Nate":
+			return ["KnuckleCock","Jab","Cross","BlasterShot","SpikeGuard","MagmaUpper"][mini(step_idx,5)]
+		"GinaPurple":
+			return "Hit%d" % mini(step_idx + 1, 5)
+		"Milky":
+			return "Attack"
+		_:
+			if float(step[7]) > 0.0: return "Launch"
+			return "Hit%d" % mini(step_idx + 1, 5)
+
+func _find_anim(n: Node) -> AnimationPlayer:
+	if n is AnimationPlayer: return n
+	for c in n.get_children():
+		var f := _find_anim(c)
+		if f: return f
+	return null
+
+func _find_skeleton(n: Node) -> Skeleton3D:
+	if n is Skeleton3D: return n
+	for c in n.get_children():
+		var f := _find_skeleton(c)
+		if f: return f
+	return null
+
+func _model_aabb(root: Node) -> AABB:
+	var out := AABB(); var first := true
+	var stack: Array = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children(): stack.append(c)
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			var a: AABB = mi.global_transform * mi.get_aabb()
+			if first: out = a; first = false
+			else: out = out.merge(a)
+	return out
+
+# ---------- scene building ----------
+func _mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new(); m.albedo_color = c; m.roughness = 0.9; return m
+
+func _build_lights() -> void:
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-50, -30, 0); sun.light_energy = 1.25; sun.shadow_enabled = true
+	add_child(sun)
+	var env := WorldEnvironment.new(); var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR; e.background_color = Color(0.35, 0.55, 0.8)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.6, 0.65, 0.75); e.ambient_light_energy = 0.85
+	env.environment = e; add_child(env)
+
+func _build_arena(idx: int) -> void:
+	sel_arena = idx
+	var cam_cfg: Array = ARENA_CAM[ARENAS[idx][0]]
+	bound_x = cam_cfg[4]
+	if camera: camera.fov = cam_cfg[3]
+	for c in arena_root.get_children(): c.queue_free()
+	# ground collision always (arena GLB is visual; Unity StageDress equivalent)
+	var ground := MeshInstance3D.new(); var gm := BoxMesh.new()
+	gm.size = Vector3(20, 1, 8); gm.material = _mat(Color(0.4, 0.35, 0.3))
+	ground.mesh = gm; ground.position = Vector3(0, -0.52, 0); arena_root.add_child(ground)
+	var body := StaticBody3D.new(); var shape := CollisionShape3D.new(); var bx := BoxShape3D.new()
+	bx.size = Vector3(20, 1, 8); shape.shape = bx; body.add_child(shape)
+	body.position = Vector3(0, -0.5, 0); arena_root.add_child(body)
+	var path := "res://assets/port/arenas/%s.glb" % ARENAS[idx][0]
+	if ResourceLoader.exists(path):
+		var inst: Node3D = load(path).instantiate()
+		arena_root.add_child(inst)
+		# Unity FitArenaScale/GroundMeshyArena: arena native scale (StreetFloor
+		# already fight-sized 14-26m), deck top grounded to y~0.
+		var floor_node := inst.find_child("StreetFloor", true, false)
+		if floor_node is MeshInstance3D:
+			var fa0: AABB = (floor_node as MeshInstance3D).global_transform * (floor_node as MeshInstance3D).get_aabb()
+			# Unity FitArenaScale: floor longest 14-26m keep; <14 -> 16, >26 -> 24
+			# (SuburbanStreet shape: 72m long axis keep).
+			var longest := maxf(fa0.size.x, fa0.size.z)
+			if ARENAS[idx][0] != "SuburbanStreet" and longest > 0.01 \
+					and (longest < 14.0 or longest > 26.0):
+				var target := 16.0 if longest < 14.0 else 24.0
+				inst.scale *= target / longest
+				print("PORT arena fit ", ARENAS[idx][0], " floor ", longest, " -> ", target)
+			var fa: AABB = (floor_node as MeshInstance3D).global_transform * (floor_node as MeshInstance3D).get_aabb()
+			# BurgerBell visible parking surface sits ~1.05m above its StreetFloor
+			var sink := 1.05 if ARENAS[idx][0] == "BurgerBell" else 0.0
+			inst.position += Vector3(-(fa.position.x + fa.size.x * 0.5),
+				-(fa.position.y + fa.size.y) - sink,
+				float(ARENA_CAM[ARENAS[idx][0]][5]) - (fa.position.z + fa.size.z * 0.5))
+			print("PORT arena ", ARENAS[idx][0], " streetfloor=", fa.size, " aabb=", _model_aabb(inst).size)
+		else:
+			var a := _model_aabb(inst)
+			inst.position += Vector3(-(a.position.x + a.size.x * 0.5), -a.position.y,
+				2.0 - (a.position.z + a.size.z))
+			print("PORT arena ", ARENAS[idx][0], " no StreetFloor aabb=", _model_aabb(inst).size)
+	else:
+		print("PORT arena missing GLB ", path)
+
+func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
+	var root := CharacterBody3D.new(); root.position = pos; add_child(root)
+	var cap_shape := CollisionShape3D.new(); var cap := CapsuleShape3D.new()
+	cap.radius = 0.35; cap.height = 1.6; cap_shape.shape = cap
+	cap_shape.position = Vector3(0, 0.85, 0); root.add_child(cap_shape)
+	var model: Node3D = load(_fighter_path(id)).instantiate()
+	model.scale = Vector3.ONE * _fighter_scale(id)
+	root.add_child(model)
+	var anim := _find_anim(model)
+	if anim:
+		for n in anim.get_animation_list():
+			if n in ["Idle","Walk","Walking","Running","Run","RunForward","RunBack",
+					"StrafeLeft","StrafeRight","KnuckleWalk","KnuckleRun","Block","FlyIdle"]:
+				anim.get_animation(n).loop_mode = Animation.LOOP_LINEAR
+		_make_inplace(anim)
+	# hurt volume (Unity HurtVolume r=0.35, scaled to display size)
+	var hurt := Area3D.new(); hurt.collision_layer = 2; hurt.collision_mask = 0
+	hurt.monitoring = false
+	var hs := CollisionShape3D.new(); var sph := SphereShape3D.new(); sph.radius = 0.62
+	hs.shape = sph; hs.position = Vector3(0, 1.45, 0); hurt.add_child(hs); root.add_child(hurt)
+	# hit volume (Unity HitVolume), enabled only during strike active frames
+	var hit := Area3D.new(); hit.collision_layer = 4; hit.collision_mask = 2
+	hit.monitoring = true
+	var hts := CollisionShape3D.new(); var hsph := SphereShape3D.new(); hsph.radius = 0.68
+	hts.shape = hsph; hts.position = Vector3(0, 1.5, 1.15)  # local +Z = facing dir (root profile-rotated); hts.disabled = true
+	hit.add_child(hts); root.add_child(hit)
+	var label := Label3D.new(); label.text = _roster_entry(id)[1].to_upper()
+	label.position = Vector3(0, 3.55, 0); label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 64; label.modulate = Color(1, 0.85, 0.4) if not is_player else Color(0.6, 1, 0.7)
+	root.add_child(label)
+	var f := {"id": id, "root": root, "model": model, "anim": anim, "map": _anim_map(id),
+		"hp": 100.0, "data": 0.0, "facing": 1.0 if is_player else -1.0,
+		"state": "Idle", "lock": 0.0, "hurt": hurt, "hit": hit, "hit_shape": hts,
+		"chain": 0, "chain_timer": 0.0, "last_move": "", "vy": 0.0,
+		"is_player": is_player, "weapon": null, "weapons": [], "board": {}, "board_state": ""}
+	_mount_weapon(f)
+	_play(f, "idle")
+	return f
+
+func _make_inplace(ap: AnimationPlayer) -> void:
+	for aname in ap.get_animation_list():
+		var a := ap.get_animation(aname)
+		for ti in a.get_track_count():
+			if a.track_get_type(ti) != Animation.TYPE_POSITION_3D: continue
+			if not str(a.track_get_path(ti)).contains("Hips"): continue
+			if a.track_get_key_count(ti) == 0: continue
+			var first: Vector3 = a.track_get_key_value(ti, 0)
+			for ki in a.track_get_key_count(ti):
+				var v: Vector3 = a.track_get_key_value(ti, ki)
+				a.track_set_key_value(ti, ki, Vector3(first.x, v.y, first.z))
+
+func _mount_weapon(f: Dictionary) -> void:
+	# Unity WeaponMount port: Thema/ThemaBase board at feet (root), Ramon
+	# mouse RightHand + tablet LeftHand, rest RightHand grip. Erica keeps
+	# skinned EnergyBlade (no mount), Gina gladius is combo-only in Unity.
+	var mounts: Array = []
+	match f.id:
+		"Erica", "Gina", "Milky": return
+		"Ramon": mounts = ["RamonMouse", "RamonTablet"]
+		_:
+			var w0: String = _roster_entry(f.id)[3]
+			if w0 != "": mounts = [w0]
+	var skel := _find_skeleton(f.model)
+	for weapon in mounts:
+		var path := "res://assets/port/weapons/%s.glb" % weapon
+		if not ResourceLoader.exists(path): continue
+		var fit: Array = WEAPON_FIT.get(weapon, ["RightHand",0.95,Vector3.ZERO,Vector3.ZERO])
+		var w: Node3D = load(path).instantiate()
+		if fit[0] == "Root":
+			f.root.add_child(w)
+		else:
+			if not skel: continue
+			var bone := -1
+			for i in skel.get_bone_count():
+				if skel.get_bone_name(i).ends_with(fit[0]): bone = i; break
+			if bone < 0: continue
+			var attach := BoneAttachment3D.new()
+			attach.bone_name = skel.get_bone_name(bone)
+			skel.add_child(attach)
+			attach.add_child(w)
+		# normalize longest dimension to fit world size (display scale divides
+		# out for bone mounts; root board is already world-sized)
+		var a := _model_aabb(w)
+		var longest := maxf(a.size.x, maxf(a.size.y, a.size.z))
+		if longest > 0.01:
+			var div := 1.0 if fit[0] == "Root" else _fighter_scale(f.id)
+			w.scale = Vector3.ONE * (float(fit[1]) / longest / div)
+		w.rotation_degrees = fit[2]
+		w.position = (fit[3] as Vector3) / (1.0 if fit[0] == "Root" else _fighter_scale(f.id))
+		if f.weapon == null: f.weapon = w
+		f.weapons.append(w)
+		print("PORT weapon ", weapon, " -> ", f.id, " ", fit[0], " size=", fit[1])
+		if fit[0] == "Root" and skel:
+			# Thema/ThemaBase board: tracked to feet every frame (see
+			# _update_board); root mount kept so it inherits fighter travel.
+			w.force_update_transform()
+			var ba := _model_aabb(w)
+			var bones := {}
+			for bn in ["LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase"]:
+				for i in skel.get_bone_count():
+					if skel.get_bone_name(i).ends_with(bn): bones[bn] = i
+			f.board = {"node": w, "skel": skel, "bones": bones,
+				"scale": w.scale.x,
+				"center_local": w.global_transform.affine_inverse() * (ba.position + ba.size * 0.5),
+				"half_h": ba.size.y * 0.5,
+				"ankle_drop": 0.34 if weapon == "ThemaYellowBoard" else 0.28,
+				"pos": ba.position + ba.size * 0.5,
+				"dir": Vector3(f.facing, 0, 0), "roll": 0.0, "init": false}
+
+
+func _bone_world(f: Dictionary, bn: String) -> Vector3:
+	var b: Dictionary = f.board
+	var skel: Skeleton3D = b.skel
+	var idx: int = b.bones.get(bn, -1)
+	if idx < 0: return f.root.global_position
+	return skel.global_transform * skel.get_bone_global_pose(idx).origin
+
+func _update_board(f: Dictionary, delta: float, snap := false) -> void:
+	# Board follows feet during skate clips: XZ = weighted foot midpoint
+	# (support/lower foot weighted when one foot kicks), yaw = foot-line
+	# direction (facing fallback), ground = deck clamped to floor while
+	# feet planted, air = board rises under soles with clip pitch/roll
+	# (KickflipStrike full roll, CometSlam nose-down, RailUpper nose-up,
+	# GrindDash grind roll). Smoothed; snap=true for tests/seeks.
+	if f.is_empty() or f.board.is_empty(): return
+	var b: Dictionary = f.board
+	var w: Node3D = b.node
+	if not is_instance_valid(w): return
+	var lf := _bone_world(f, "LeftFoot")
+	var rf := _bone_world(f, "RightFoot")
+	var lo := lf if lf.y <= rf.y else rf
+	var hi := rf if lf.y <= rf.y else lf
+	var mid := (lf + rf) * 0.5
+	if hi.y - lo.y > 0.4: mid = lo * 0.75 + hi * 0.25
+	var sole_y: float = lo.y - 0.18
+	var ground_y := 0.0
+	var min_center: float = ground_y + float(b.half_h) + 0.01
+	var clip := ""
+	var prog: float = 0.0
+	if f.anim and f.anim.current_animation != "":
+		clip = f.anim.current_animation
+		var clen: float = f.anim.get_animation(clip).length
+		if clen > 0.0: prog = f.anim.current_animation_position / clen
+	# Clip-driven pop: Kickflip/Comet feet barely leave ground in the
+	# Meshy clips, so board pops/flips/slams on clip timing instead.
+	var lift: float = 0.0
+	if clip == "KickflipStrike":
+		lift = 0.34 * sin(PI * clampf((prog - 0.48) / 0.32, 0.0, 1.0))
+	elif clip == "CometSlam":
+		lift = 0.16 * sin(PI * clampf((prog - 0.25) / 0.35, 0.0, 1.0))
+	var airborne: bool = sole_y > 0.22 or f.root.global_position.y > 0.12 or lift > 0.05
+	f.board_state = "air" if airborne else "ground"
+	var target := Vector3(mid.x, min_center, mid.z)
+	if airborne:
+		target.y = maxf(min_center + lift, mid.y - float(b.ankle_drop))
+	# yaw/pitch from foot line
+	var sep := rf - lf
+	var sep_xz := Vector3(sep.x, 0, sep.z)
+	var dir: Vector3 = b.dir
+	if sep_xz.length() > 0.30:
+		var want := sep_xz.normalized()
+		if want.dot(dir) < 0.0: want = -want  # board symmetric, no 180 snap
+		dir = want if snap or not b.init else dir.lerp(want, minf(1.0, 10.0 * delta)).normalized()
+	else:
+		var want2 := Vector3(f.facing, 0, 0)
+		dir = want2 if snap or not b.init else dir.lerp(want2, minf(1.0, 6.0 * delta)).normalized()
+	var pitch: float = 0.0
+	if sep_xz.length() > 0.30:
+		pitch = clampf(atan2(sep.y * 0.6, sep_xz.length()), -0.6, 0.6)
+		if sep_xz.normalized().dot(dir) < 0.0: pitch = -pitch
+	var roll: float = 0.0
+	match clip:
+		"KickflipStrike":
+			roll = TAU * smoothstep(0.48, 0.80, prog)
+		"CometSlam":
+			pitch += -0.42 * sin(PI * clampf((prog - 0.25) / 0.35, 0.0, 1.0)) if airborne else 0.0
+		"RailUpper":
+			pitch += 0.34 * sin(PI * clampf((prog - 0.15) / 0.4, 0.0, 1.0))
+		"GrindDash":
+			roll = 0.20 if airborne else 0.08
+		"ShieldSpin":
+			roll = 0.12 * sin(TAU * prog)
+	var rate: float = 20.0 if not airborne else 14.0
+	var pos: Vector3 = target if snap or not b.init else (b.pos as Vector3).lerp(target, minf(1.0, rate * delta))
+	var cur_roll: float = roll if snap or not b.init else lerpf(float(b.roll), roll, minf(1.0, 16.0 * delta))
+	b.pos = pos; b.dir = dir; b.roll = cur_roll; b.init = true
+	var z_axis := Vector3(dir.x * cos(pitch), sin(pitch), dir.z * cos(pitch)).normalized()
+	var x_axis := Vector3.UP.cross(z_axis).normalized()
+	if x_axis.length() < 0.1: x_axis = Vector3.RIGHT
+	var y_axis := z_axis.cross(x_axis).normalized()
+	var basis := Basis(x_axis, y_axis, z_axis) * Basis(Vector3(0, 0, 1), cur_roll)
+	var scaled := basis.scaled(Vector3.ONE * float(b.scale))
+	w.global_transform = Transform3D(scaled, pos - scaled * (b.center_local as Vector3))
+
+func _process(delta: float) -> void:
+	if mode == "fight":
+		_update_board(p1, delta)
+		_update_board(cpu, delta)
+
+func _play(f: Dictionary, key: String, blend := 0.12) -> bool:
+	var ap: AnimationPlayer = f.anim
+	if not ap: return false
+	var n: String = f.map.get(key, "")
+	if n == "" or not ap.has_animation(n): return false
+	if ap.current_animation != n: ap.play(n, blend)
+	return true
+
+func _play_named(f: Dictionary, n: String, blend := 0.1) -> bool:
+	var ap: AnimationPlayer = f.anim
+	if not ap or not ap.has_animation(n): return false
+	if ap.current_animation != n: ap.play(n, blend)
+	return true
+
+# ---------- HUD / select ----------
+func _bar(layer: CanvasLayer, pos: Vector2, c: Color, w := 420.0) -> ColorRect:
+	var bg := ColorRect.new(); bg.position = pos; bg.size = Vector2(w, 24)
+	bg.color = Color(0.1, 0.1, 0.12, 0.85); layer.add_child(bg)
+	var fg := ColorRect.new(); fg.position = pos + Vector2(3, 3); fg.size = Vector2(w - 6, 18)
+	fg.color = c; layer.add_child(fg); return fg
+
+func _label(layer: CanvasLayer, pos: Vector2, size: int, text := "") -> Label:
+	var l := Label.new(); l.position = pos
+	l.add_theme_font_size_override("font_size", size); l.text = text
+	layer.add_child(l); return l
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new(); add_child(layer)
+	hud.p1_bar = _bar(layer, Vector2(30, 24), Color(0.25, 0.9, 0.4))
+	hud.cpu_bar = _bar(layer, Vector2(830, 24), Color(0.95, 0.35, 0.25))
+	hud.p1_data = _bar(layer, Vector2(30, 52), Color(0.45, 0.9, 1.0), 300)
+	hud.cpu_data = _bar(layer, Vector2(950, 52), Color(0.45, 0.9, 1.0), 300)
+	hud.p1_name = _label(layer, Vector2(30, 80), 24, "")
+	hud.cpu_name = _label(layer, Vector2(1100, 80), 24, "")
+	hud.timer = _label(layer, Vector2(600, 14), 44, "99")
+	hud.rounds = _label(layer, Vector2(430, 66), 20, "")
+	hud.center = _label(layer, Vector2(400, 280), 56, "")
+	hud.combo = _label(layer, Vector2(1080, 140), 36, "")
+	hud.move = _label(layer, Vector2(30, 140), 26, "")
+	hud.help = _label(layer, Vector2(30, 672), 16,
+		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) F9 dummy V arena R restart Esc select")
+
+func _build_select() -> void:
+	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
+	var bg := ColorRect.new(); bg.size = Vector2(1280, 720)
+	bg.color = Color(0.05, 0.06, 0.1, 0.92); select_layer.add_child(bg)
+	_label(select_layer, Vector2(330, 24), 52, "DIGITAL DELTA")
+	_label(select_layer, Vector2(430, 88), 24, "Data Clash — Godot port candidate")
+	var story_btn := Button.new(); story_btn.text = "STORY (Erica/Jeremy vs Milky)"
+	story_btn.position = Vector2(180, 130); story_btn.size = Vector2(380, 44)
+	story_btn.pressed.connect(func() -> void: _set_game_mode("Story"))
+	select_layer.add_child(story_btn)
+	var versus_btn := Button.new(); versus_btn.text = "VERSUS (any of 25)"
+	versus_btn.position = Vector2(700, 130); versus_btn.size = Vector2(380, 44)
+	versus_btn.pressed.connect(func() -> void: _set_game_mode("Versus"))
+	select_layer.add_child(versus_btn)
+	_label(select_layer, Vector2(60, 190), 20, "PLAYER 1")
+	_label(select_layer, Vector2(700, 190), 20, "CPU")
+	for i in ROSTER.size():
+		var id: String = ROSTER[i][0]
+		var b1 := Button.new(); b1.text = ROSTER[i][1]
+		b1.position = Vector2(60 + (i % 3) * 190, 220 + (i / 3) * 40); b1.size = Vector2(180, 34)
+		b1.pressed.connect(func() -> void: _pick_p1(id))
+		select_layer.add_child(b1)
+		var b2 := Button.new(); b2.text = ROSTER[i][1]
+		b2.position = Vector2(700 + (i % 3) * 180, 220 + (i / 3) * 40); b2.size = Vector2(170, 34)
+		b2.pressed.connect(func() -> void: _pick_cpu(id))
+		select_layer.add_child(b2)
+	for i in ARENAS.size():
+		var ab := Button.new(); ab.text = ARENAS[i][1]
+		ab.position = Vector2(60 + (i % 5) * 240, 600 + (i / 5) * 40); ab.size = Vector2(230, 34)
+		var idx := i
+		ab.pressed.connect(func() -> void: sel_arena = idx; _refresh_select())
+		select_layer.add_child(ab)
+	var start := Button.new(); start.text = "START FIGHT"
+	start.position = Vector2(520, 520); start.size = Vector2(240, 52)
+	start.pressed.connect(_start_fight)
+	select_layer.add_child(start)
+	select_info = _label(select_layer, Vector2(330, 480), 24, "")
+	_refresh_select()
+
+func _set_game_mode(m: String) -> void:
+	game_mode = m
+	if m == "Story":
+		if not _roster_entry(sel_p1)[4]: sel_p1 = "Erica"
+		sel_cpu = "Milky"
+	_refresh_select()
+
+func _pick_p1(id: String) -> void:
+	if game_mode == "Story" and not _roster_entry(id)[4]:
+		select_info.text = "Story lead: Erica or Jeremy only"
+		return
+	sel_p1 = id; _refresh_select()
+
+func _pick_cpu(id: String) -> void:
+	if game_mode == "Story":
+		select_info.text = "Story rival is Milky"
+		return
+	sel_cpu = id; _refresh_select()
+
+func _refresh_select() -> void:
+	if select_info:
+		select_info.text = "%s:  %s  vs  %s   @  %s" % [game_mode,
+			_roster_entry(sel_p1)[1], _roster_entry(sel_cpu)[1], ARENAS[sel_arena][1]]
+
+func _start_fight() -> void:
+	if not p1.is_empty(): p1.root.queue_free()
+	if not cpu.is_empty(): cpu.root.queue_free()
+	_build_arena(sel_arena)
+	p1 = _make_fighter(sel_p1, Vector3(-2.5, 0.05, 0), true)
+	cpu = _make_fighter(sel_cpu, Vector3(2.5, 0, 0), false)
+	p1.facing = 1.0; cpu.facing = -1.0
+	p1_rounds = 0; cpu_rounds = 0; round_num = 1; match_over = false
+	_reset_round_state()
+	mode = "fight"
+	select_layer.visible = false
+	hud.p1_name.text = _roster_entry(sel_p1)[1].to_upper()
+	hud.cpu_name.text = _roster_entry(sel_cpu)[1].to_upper()
+	print("PORT fight ", sel_p1, " vs ", sel_cpu, " @ ", ARENAS[sel_arena][0], " ", game_mode)
+
+func _reset_round_state() -> void:
+	p1.hp = 100.0; cpu.hp = 100.0; timer_left = 99.0; round_over = false
+	combo = 0; hud.center.text = ""; hud.combo.text = ""
+
+func _start_round() -> void:
+	round_num += 1
+	_reset_round_state()
+	p1.root.position = Vector3(-2.5, 0.05, 0); p1.root.velocity = Vector3.ZERO
+	cpu.root.position = Vector3(2.5, 0, 0); cpu.root.velocity = Vector3.ZERO
+
+# ---------- combat (hit volumes) ----------
+func _strike(atk: Dictionary, def: Dictionary, step: Array, heavy: bool) -> void:
+	# Hit volume sized/placed from move radius (Unity HitCombat radius,
+	# display-scaled x1.8); resolve overlap next physics frames.
+	var radius := float(step[5]) * 1.8
+	(atk.hit_shape.shape as SphereShape3D).radius = maxf(radius, 0.45)
+	atk.hit_shape.position = Vector3(0, 1.5, 0.75 + radius * 0.55)
+	atk.hit_shape.disabled = false
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var overlaps: Array = atk.hit.get_overlapping_areas()
+	atk.hit_shape.disabled = true
+	if def.hurt in overlaps:
+		_apply_hit(atk, def, float(step[1]), heavy, float(step[2]), float(step[3]))
+	else:
+		print("PORT whiff ", atk.id, " ", step[0], " -> ", def.id)
+
+func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
+		knock := 3.0, launch := 0.5) -> void:
+	if round_over: return
+	var blocking: bool = def.state == "BlockHold"
+	if def.state == "Dodge":
+		print("PORT dodged ", def.id); return
+	if blocking:
+		def.hp = maxf(0.0, def.hp - 1.0)
+		_play(def, "block", 0.05)
+	else:
+		def.hp = maxf(0.0, def.hp - dmg)
+		_play(def, "hurt", 0.05)
+		def.state = "Hurt"; def.lock = 0.55 if heavy else 0.4
+		def.root.position.x = clampf(def.root.position.x + atk.facing * knock * 0.11,
+			-bound_x, bound_x)
+		if launch > 1.5:
+			def.vy = launch * 0.62
+			if def.is_player: def.root.velocity.y = def.vy
+	atk.data = minf(100.0, atk.data + (10.0 if heavy else 7.0))
+	def.data = minf(100.0, def.data + 4.0)
+	if atk.is_player:
+		combo += 1; combo_timer = 2.0
+		hud.combo.text = "%d HITS" % combo if combo > 1 else ""
+	print("PORT hit ", atk.id, " ", atk.last_move, " -> ", def.id, " dmg=", dmg, " hp=", def.hp)
+	if def.hp <= 0.0:
+		_play(def, "ko", 0.05)
+		_end_round(atk.is_player, "K.O.")
+
+func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
+	if round_over or f.lock > 0.0: return
+	var ms := _move_set(f.id)
+	var step: Array
+	var idx := 0
+	if heavy:
+		step = ms.heavy; idx = 3; f.chain = 0
+	else:
+		if f.chain_timer <= 0.0: f.chain = 0
+		idx = f.chain % ms.chain.size()
+		step = ms.chain[idx]
+		f.chain = idx + 1
+		f.chain_timer = float(step[6]) + 0.45  # Unity cancel window grace
+	f.last_move = step[0]
+	f.lock = float(step[6])
+	f.state = "Attack"
+	var clip := _clip_for(f, idx if not heavy else 4, step)
+	if f.id == "Erica" and heavy: clip = "Karen_Combo"
+	elif f.id == "Gina" and heavy: clip = "RoundhouseKick"
+	elif f.id == "Milky" and heavy: clip = "ChestBeat"
+	_play_named(f, clip, 0.07)
+	# lunge + hop (Unity ComboChain lungeSpeed/hop, display scale)
+	var lunge := float(step[4]) * float(step[6]) * 0.55
+	f.root.position.x = clampf(f.root.position.x + f.facing * lunge, -bound_x, bound_x)
+	if float(step[7]) > 0.0:
+		f.vy = float(step[7]) * 0.85
+		if f.is_player: f.root.velocity.y = f.vy
+		else: f.root.position.y += 0.35
+	if hud.has("move"):
+		hud.move.text = ("%s: %s" % [f.id, step[0]]) if f.is_player else hud.move.text
+	print("PORT move ", f.id, " ", step[0], " clip=", clip, " dmg=", step[1])
+	_strike(f, foe, step, heavy)
+
+func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
+	# Per-fighter special (30 DATA): Unity FighterMoves special / Delta Wave.
+	if f.data < 30.0 or round_over: return
+	f.data -= 30.0
+	var ms := _move_set(f.id)
+	var step: Array = ms.special
+	f.last_move = step[0]; f.lock = float(step[6]); f.state = "Attack"
+	_play_named(f, _clip_for(f, 4, step), 0.07)
+	var area := Area3D.new(); area.collision_layer = 4; area.collision_mask = 2
+	var cs := CollisionShape3D.new(); var sph := SphereShape3D.new(); sph.radius = 0.55
+	cs.shape = sph; area.add_child(cs)
+	var mi := MeshInstance3D.new(); var sm := SphereMesh.new()
+	sm.radius = 0.4; sm.height = 0.8
+	sm.material = _mat(SPECIAL_COLORS.get(ms.family, Color(0.3, 0.9, 0.5)))
+	mi.mesh = sm; area.add_child(mi)
+	area.position = f.root.position + Vector3(f.facing * 1.2, 1.5, 0)
+	add_child(area)
+	waves.append({"area": area, "dir": f.facing, "atk": f, "def": foe, "life": 1.6,
+		"dmg": float(step[1]), "knock": float(step[2]), "launch": float(step[3])})
+	if hud.has("move") and f.is_player: hud.move.text = "%s: %s" % [f.id, step[0]]
+	print("PORT special ", f.id, " ", step[0])
+
+func _ult(f: Dictionary, foe: Dictionary) -> void:
+	if f.data < 100.0 or round_over: return
+	f.data = 0.0
+	hud.center.text = "CHRONOS CONNECTION"
+	print("PORT ult ", f.id)
+	var d := absf(foe.root.position.x - f.root.position.x)
+	if d < 4.5:
+		_apply_hit(f, foe, 20.0, true)
+	if not test_mode:
+		await get_tree().create_timer(1.4).timeout
+		if not round_over: hud.center.text = ""
+
+func _end_round(player_won: bool, reason: String) -> void:
+	if round_over: return
+	round_over = true
+	if player_won: p1_rounds += 1
+	else: cpu_rounds += 1
+	hud.center.text = reason + "  " + (_roster_entry(sel_p1)[1] if player_won else _roster_entry(sel_cpu)[1]).to_upper()
+	print("PORT round_end won=", player_won, " score=", p1_rounds, "-", cpu_rounds)
+	if p1_rounds >= 2 or cpu_rounds >= 2:
+		match_over = true
+		hud.center.text += "  WINS MATCH — R restart / Esc select"
+	elif not test_mode and not demo_mode:
+		await get_tree().create_timer(2.0).timeout
+		_start_round()
+
+# ---------- AI (Unity FightMatch.Think port) ----------
+func _think() -> Dictionary:
+	# Returns command: move (-1/0/1 toward player sign applied), run, attack, heavy
+	var d: float = p1.root.position.x - cpu.root.position.x
+	var dist := absf(d)
+	var cmd := {"move": 0.0, "run": false, "attack": false, "heavy": false, "state": "wait"}
+	if training_dummy:
+		# Unity F9 dummy: closes in, does not attack, still takes hits
+		if dist > 1.85: cmd.move = signf(d)
+		cmd.run = dist > 3.2
+		cmd.state = "dummy"
+		return cmd
+	var juggle: bool = not p1.root.is_on_floor() and p1.root.position.y > 0.4
+	if juggle and dist < 3.4:
+		cmd.move = signf(d); cmd.run = true; cmd.state = "juggle"
+		if dist < 2.2: cmd.attack = true
+	elif dist > 2.45:
+		cmd.move = signf(d); cmd.run = dist > 4.5; cmd.state = "approach"
+	elif dist < 1.1 and rng.randf() < 0.25:
+		cmd.move = -signf(d); cmd.state = "strafe-back"
+	else:
+		cmd.state = "attack-range"
+		if cpu_timer <= 0.0:
+			cmd.attack = true
+			cmd.heavy = rng.randf() < 0.35
+	return cmd
+
+func _update_cpu(delta: float) -> void:
+	if test_mode or demo_mode or round_over or mode != "fight": return
+	cpu_timer -= delta
+	cpu.lock = maxf(0.0, cpu.lock - delta)
+	var d: float = p1.root.position.x - cpu.root.position.x
+	if d != 0.0: cpu.facing = signf(d)
+	cpu.root.rotation.y = PI / 2.0 * cpu.facing
+	var cmd := _think()
+	cpu_state = cmd.state
+	if cmd.attack and cpu.lock <= 0.0:
+		cpu_timer = rng.randf_range(0.9, 1.7)
+		if cpu.id == "Milky" and rng.randf() < 0.2:
+			_play(cpu, "heavy", 0.07); cpu.lock = 1.0  # ChestBeat taunt, no damage
+			print("PORT milky chestbeat taunt")
+		else:
+			_attack(cpu, p1, cmd.heavy)
+	elif cmd.move != 0.0 and cpu.lock <= 0.0:
+		var spd := RUN_SPEED * 0.85 if cmd.run else WALK_SPEED
+		cpu.root.position.x = clampf(cpu.root.position.x + cmd.move * spd * delta, -bound_x, bound_x)
+		_play(cpu, "run" if cmd.run else "walk")
+	elif cpu.lock <= 0.0:
+		_play(cpu, "idle")
+
+# ---------- main loop ----------
+func _physics_process(delta: float) -> void:
+	if mode != "fight" or p1.is_empty():
+		if mode == "select" and not test_mode:
+			if Input.is_physical_key_pressed(KEY_1): _set_game_mode("Story")
+			if Input.is_physical_key_pressed(KEY_2): _set_game_mode("Versus")
+			if Input.is_physical_key_pressed(KEY_ENTER): _start_fight()
+		return
+	p1.lock = maxf(0.0, p1.lock - delta)
+	p1.chain_timer = maxf(0.0, p1.chain_timer - delta)
+	cpu.chain_timer = maxf(0.0, cpu.chain_timer - delta)
+	if cpu.root.position.y > 0.0 or cpu.vy > 0.0:
+		cpu.vy -= 20.0 * delta
+		cpu.root.position.y = maxf(0.0, cpu.root.position.y + cpu.vy * delta)
+		if cpu.root.position.y <= 0.0: cpu.vy = 0.0
+	if combo_timer > 0.0:
+		combo_timer -= delta
+		if combo_timer <= 0.0: combo = 0; hud.combo.text = ""
+	if not round_over and not test_mode:
+		timer_left -= delta
+		if timer_left <= 0.0:
+			timer_left = 0.0
+			_end_round(p1.hp >= cpu.hp, "TIME")
+	var move := 0.0
+	if not test_mode and not demo_mode and not round_over:
+		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): move -= 1
+		if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): move += 1
+		if Input.is_physical_key_pressed(KEY_R):
+			p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false; _start_round()
+		if Input.is_physical_key_pressed(KEY_ESCAPE):
+			mode = "select"; select_layer.visible = true; _refresh_select()
+		if Input.is_physical_key_pressed(KEY_F9) and p1.lock <= 0.0:
+			training_dummy = not training_dummy; p1.lock = 0.4
+			print("PORT training dummy ", training_dummy)
+		if Input.is_physical_key_pressed(KEY_V) and p1.lock <= 0.0:
+			_build_arena((sel_arena + 1) % ARENAS.size()); p1.lock = 0.4
+		if p1.lock <= 0.0:
+			if Input.is_physical_key_pressed(KEY_J): _attack(p1, cpu, false)
+			elif Input.is_physical_key_pressed(KEY_K): _attack(p1, cpu, true)
+			elif Input.is_physical_key_pressed(KEY_L): _delta_wave(p1, cpu)
+			elif Input.is_physical_key_pressed(KEY_U): _ult(p1, cpu)
+			elif Input.is_physical_key_pressed(KEY_C):
+				p1.state = "Dodge"; p1.lock = 0.55
+				_play(p1, "dodge", 0.07)
+				p1.root.velocity.x = -p1.facing * 6.0
+			elif Input.is_physical_key_pressed(KEY_B):
+				p1.state = "BlockHold"; _play(p1, "block")
+	if p1.state == "BlockHold" and not Input.is_physical_key_pressed(KEY_B) \
+			and not test_mode and not demo_mode:
+		p1.state = "Idle"
+	if not p1.root.is_on_floor():
+		p1.root.velocity.y -= 20.0 * delta
+	elif not test_mode and not demo_mode and not round_over \
+			and Input.is_physical_key_pressed(KEY_SPACE) and p1.lock <= 0.0:
+		p1.root.velocity.y = 6.8
+		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07)
+	var running := Input.is_physical_key_pressed(KEY_SHIFT)
+	if p1.lock > 0.0 and p1.state != "Dodge":
+		p1.root.velocity.x = move_toward(p1.root.velocity.x, 0.0, 24.0 * delta)
+	elif move != 0.0 and p1.state != "BlockHold":
+		p1.root.velocity.x = move * (RUN_SPEED if running else WALK_SPEED)
+		p1.facing = move
+	else:
+		p1.root.velocity.x = move_toward(p1.root.velocity.x, 0.0, 24.0 * delta)
+	p1.root.velocity.z = 0.0
+	p1.root.move_and_slide()
+	p1.root.position.x = clampf(p1.root.position.x, -bound_x, bound_x)
+	p1.root.position.z = 0.0
+	cpu.root.position.z = 0.0
+	p1.root.rotation.y = move_toward(p1.root.rotation.y, PI / 2.0 * p1.facing, TURN_CAP * delta)
+	var speed := absf(p1.root.velocity.x)
+	if p1.lock <= 0.0 and p1.root.is_on_floor() and p1.state != "BlockHold" and not round_over and not board_demo:
+		p1.state = "Idle" if speed < 0.12 else ("Walk" if speed < 4.2 else "Run")
+		_play(p1, "idle" if speed < 0.12 else ("walk" if speed < 4.2 else "run"))
+	# waves
+	for w in waves.duplicate():
+		w.life -= delta
+		w.area.position.x += w.dir * 7.0 * delta
+		var hit_def: bool = w.def.hurt in w.area.get_overlapping_areas()
+		if hit_def:
+			_apply_hit(w.atk, w.def, w.dmg, false, w.knock, w.launch)
+		if hit_def or w.life <= 0.0 or absf(w.area.position.x) > bound_x + 1.0:
+			w.area.queue_free(); waves.erase(w)
+	_update_cpu(delta)
+	_update_camera(delta)
+	_update_hud()
+
+func _update_camera(delta: float) -> void:
+	if p1.is_empty(): return
+	var cfg: Array = ARENA_CAM[ARENAS[sel_arena][0]]
+	var mid: float = (p1.root.position.x + cpu.root.position.x) * 0.5
+	var sep: float = absf(p1.root.position.x - cpu.root.position.x)
+	var dist := clampf(3.9 + sep * 0.38, 4.4, 8.5) * float(cfg[0])
+	var target := Vector3(clampf(mid, -bound_x + 2.0, bound_x - 2.0), float(cfg[1]), dist)
+	camera.global_position = camera.global_position.lerp(target, minf(1.0, 5.0 * delta))
+	camera.look_at(Vector3(camera.global_position.x, float(cfg[2]), 0))
+
+func _update_hud() -> void:
+	if p1.is_empty(): return
+	hud.p1_bar.size.x = 414.0 * p1.hp / 100.0
+	hud.cpu_bar.size.x = 414.0 * cpu.hp / 100.0
+	hud.p1_data.size.x = 294.0 * p1.data / 100.0
+	hud.cpu_data.size.x = 294.0 * cpu.data / 100.0
+	hud.timer.text = str(int(ceil(timer_left)))
+	hud.rounds.text = "ROUND %d  %s %d — %d %s  ARENA %s%s" % [round_num,
+		_roster_entry(sel_p1)[1].to_upper(), p1_rounds, cpu_rounds,
+		_roster_entry(sel_cpu)[1].to_upper(), ARENAS[sel_arena][1],
+		"  DUMMY" if training_dummy else ""]
+
+# ---------- tests / demo ----------
+func _check(label: String, ok: bool) -> void:
+	print("PORT_TEST ", "PASS " if ok else "FAIL ", label)
+	if not ok: test_failures += 1
+
+func _save_shot(path: String) -> void:
+	await get_tree().create_timer(0.5).timeout
+	_update_hud()
+	var img := get_viewport().get_texture().get_image()
+	if img and img.get_width() > 0:
+		img.save_png(path)
+		print("PORT_TEST shot ", path, " ", img.get_width(), "x", img.get_height())
+
+func _run_tests() -> void:
+	await get_tree().create_timer(0.4).timeout
+	_check("roster 25", ROSTER.size() == 25)
+	_check("arenas 10", ARENAS.size() == 10)
+	_check("weapons 12", WEAPONS.size() == 12)
+	# every roster asset exists + loads (sequential, freed)
+	var loaded := 0
+	for r in ROSTER:
+		var path := _fighter_path(r[0])
+		if ResourceLoader.exists(path) and load(path) != null: loaded += 1
+		else: print("PORT_TEST missing fighter ", r[0], " ", path)
+	_check("all 25 fighter GLBs load", loaded == 25)
+	var arenas_loaded := 0
+	for a in ARENAS:
+		var path := "res://assets/port/arenas/%s.glb" % a[0]
+		if ResourceLoader.exists(path) and load(path) != null: arenas_loaded += 1
+		else: print("PORT_TEST missing arena ", a[0])
+	_check("all 10 arena GLBs load", arenas_loaded == 10)
+	var weapons_loaded := 0
+	for w in WEAPONS:
+		var path := "res://assets/port/weapons/%s.glb" % w
+		if ResourceLoader.exists(path) and load(path) != null: weapons_loaded += 1
+		else: print("PORT_TEST missing weapon ", w)
+	_check("all 12 weapon GLBs load", weapons_loaded == 12)
+	# select logic
+	_set_game_mode("Story")
+	_check("story cpu milky", sel_cpu == "Milky")
+	_pick_p1("Simon")
+	_check("story rejects non-lead", sel_p1 != "Simon")
+	_pick_p1("Jeremy")
+	_check("story lead jeremy", sel_p1 == "Jeremy")
+	_set_game_mode("Versus")
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4
+	_start_fight()
+	await get_tree().create_timer(0.4).timeout
+	_check("fight mode", mode == "fight")
+	_check("erica 29 anims", p1.anim.get_animation_list().size() >= 29)
+	_check("simon bank anims 16", cpu.anim.get_animation_list().size() == 16)
+	_check("simon weapon mounted", cpu.weapon != null)
+	var ea := _model_aabb(p1.model); var sa := _model_aabb(cpu.model)
+	print("PORT_TEST heights erica=", ea.size.y, " simon=", sa.size.y)
+	_check("simon display height ~3.17", sa.size.y > 2.9 and sa.size.y < 3.45)
+	# hit volume: whiff at range, hit in range
+	p1.root.position = Vector3(-4, 0.05, 0); cpu.root.position = Vector3(3, 0, 0)
+	p1.facing = 1.0; p1.lock = 0.0; cpu.hp = 100.0
+	_attack(p1, cpu, false)
+	await get_tree().create_timer(0.5).timeout
+	_check("hit volume whiff at range", cpu.hp == 100.0)
+	p1.root.position = Vector3(-0.8, 0.05, 0); cpu.root.position = Vector3(0.6, 0, 0)
+	p1.lock = 0.0
+	_attack(p1, cpu, false)
+	await get_tree().create_timer(0.5).timeout
+	_check("hit volume connects light 6", cpu.hp == 94.0)
+	_check("data gained on hit", p1.data > 0.0)
+	_check("combo counted", combo >= 1)
+	# block chip
+	cpu.state = "BlockHold"; p1.lock = 0.0
+	_attack(p1, cpu, true)
+	await get_tree().create_timer(0.5).timeout
+	_check("blocked heavy chip 1", cpu.hp == 93.0)
+	cpu.state = "Idle"
+	# delta wave costs 30, travels, hits
+	p1.data = 30.0; p1.root.position = Vector3(-3, 0.05, 0); cpu.root.position = Vector3(0.6, 0, 0)
+	_delta_wave(p1, cpu)
+	_check("wave cost 30", p1.data == 0.0)
+	await get_tree().create_timer(0.9).timeout
+	_check("wave hit 8", cpu.hp == 85.0)
+	# ult
+	p1.data = 100.0; p1.root.position = Vector3(-0.8, 0.05, 0)
+	_ult(p1, cpu)
+	_check("ult damage 20 + data spent", cpu.hp == 65.0 and p1.data < 100.0)
+	# AI think: approach far, dummy no attack, attack range
+	cpu.root.position = Vector3(6, 0, 0); p1.root.position = Vector3(-4, 0.05, 0)
+	training_dummy = false
+	var cmd := _think()
+	_check("ai approach far", cmd.state == "approach" and cmd.move < 0.0)
+	training_dummy = true
+	cmd = _think()
+	_check("ai dummy closes no attack", cmd.state == "dummy" and not cmd.attack)
+	training_dummy = false
+	cpu.root.position = Vector3(0.6, 0, 0); p1.root.position = Vector3(-0.8, 0.05, 0)
+	cpu_timer = 0.0
+	cmd = _think()
+	_check("ai attack in range", cmd.attack or cmd.state in ["attack-range", "strafe-back"])
+	# arena switch + generic vs generic fight (Jeremy fly lead vs Chronos)
+	_build_arena(2)
+	_check("arena oak built", sel_arena == 2)
+	sel_p1 = "Jeremy"; sel_cpu = "Chronos"; sel_arena = 8
+	_start_fight()
+	await get_tree().create_timer(0.4).timeout
+	_check("jeremy bank+meshy anims", p1.anim.get_animation_list().size() == 22 and p1.anim.has_animation("VoidHowl"))
+	_check("jeremy boombox mounted", p1.weapon != null)
+	_check("chronos loaded", cpu.id == "Chronos" and cpu.anim.has_animation("Idle"))
+	# Gina / Milky specials still work
+	sel_p1 = "Erica"; sel_cpu = "Gina"; sel_arena = 4
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_check("gina 18 anims", cpu.anim.get_animation_list().size() == 18 and cpu.anim.has_animation("NeckChopFinish"))
+	sel_cpu = "Milky"
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_check("milky 6 anims", cpu.anim.get_animation_list().size() == 6)
+	sel_p1 = "Thema"; sel_cpu = "Nate"; sel_arena = 4
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_check("thema meshy clips", p1.anim.get_animation_list().size() == 22 and p1.anim.has_animation("CometSlam") and _clip_for(p1, 2, CHAINS.Thema[2]) == "KickflipStrike")
+	_check("nate meshy clips", cpu.anim.get_animation_list().size() == 22 and cpu.anim.has_animation("Jab") and _clip_for(cpu, 5, CHAINS.Nate[5]) == "MagmaUpper")
+	# --- phase 2: per-fighter chains / families / weapons / arena cam ---
+	for spec in [["Jeremy","Volume Click","Void Howl",6],["Gina","Ready Chop","Neck Chop Finish",6],
+			["Thema","Board Draw","Comet Slam",6],["Nate","Knuckle Cock","Magma Upper",6],
+			["Simon","Cast Flick","Cast Shield",3],["Lyon","Blade Chop","Blade Back",3],
+			["Damon","Brawl Jab","Brawl Upper",3],["Ramon","Gadget Poke","Gadget Show",3]]:
+		var ms := _move_set(spec[0])
+		_check("chain %s %d steps" % [spec[0], spec[3]], ms.chain.size() == spec[3]
+			and ms.chain[0][0] == spec[1] and ms.chain[ms.chain.size()-1][0] == spec[2])
+	_check("family map", _family("JeremyData") == "caster" and _family("GinaPurple") == "blade"
+		and _family("ThemaBase") == "skater" and _family("NateBase") == "fists"
+		and _family("Monica") == "gadget" and _family("Eric") == "brawler")
+	# Jeremy chain actually advances + damages in range (Void Howl finisher)
+	sel_p1 = "Jeremy"; sel_cpu = "Simon"; sel_arena = 4
+	_start_fight()
+	await get_tree().create_timer(0.4).timeout
+	_check("jeremy boombox fit mounted", p1.weapon != null)
+	p1.root.position = Vector3(-0.8, 0.05, 0); cpu.root.position = Vector3(0.6, 0, 0)
+	p1.facing = 1.0; cpu.hp = 100.0
+	var names: Array = []
+	for i in 6:
+		p1.lock = 0.0; cpu.lock = 0.0; cpu.state = "Idle"
+		p1.root.position = Vector3(-0.8, 0.05, 0); cpu.root.position = Vector3(0.6, 0, 0)
+		_attack(p1, cpu, false); names.append(p1.last_move)
+		await get_tree().create_timer(0.35).timeout
+	_check("jeremy 6-step chain order", names == ["Volume Click","Short Sonic Jab",
+		"Barrier Raise","Bass Upper","Stereo Sweep","Void Howl"])
+	_check("jeremy chain damaged simon", cpu.hp < 75.0)
+	print("PORT_TEST jeremy chain hp=", cpu.hp, " names=", names)
+	p1.root.position = Vector3(-1.1, 0.05, 0); cpu.root.position = Vector3(1.0, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0; p1.root.rotation.y = PI/2.0; cpu.root.rotation.y = -PI/2.0
+	_play(p1, "idle"); _play(cpu, "idle")
+	for i in 30: _update_camera(0.05)
+	await _save_shot("res://screenshot-phase2-jeremy.png")
+	# Thema board at feet + Nate gun + Ramon dual mount
+	sel_p1 = "Thema"; sel_cpu = "Nate"; sel_arena = 2
+	_start_fight()
+	await get_tree().create_timer(0.4).timeout
+	_check("thema board root-mounted", p1.weapon != null and p1.weapon.get_parent() == p1.root)
+	# board tracking: ground clip deck on floor under feet, air clips board
+	# rises under soles and stays near foot midpoint XZ
+	for spec in [["BoardDraw", "ground"], ["GrindDash", "air"],
+			["KickflipStrike", "air"], ["CometSlam", "air"],
+			["ShieldSpin", "air"]]:
+		# scan clip for both-feet-highest moment (air) / mid (ground)
+		var best_prog := 0.5
+		var best_y := -1.0
+		for i in 25:
+			var pr := float(i) / 24.0
+			_play_named(p1, spec[0], 0.0)
+			p1.anim.seek(pr * p1.anim.get_animation(spec[0]).length, true)
+			var my := minf(_bone_world(p1, "LeftFoot").y, _bone_world(p1, "RightFoot").y)
+			if my > best_y: best_y = my; best_prog = pr
+		var use_prog: float = 0.5 if spec[1] == "ground" else best_prog
+		if spec[0] == "KickflipStrike": use_prog = 0.64
+		if spec[0] == "CometSlam": use_prog = 0.42
+		_play_named(p1, spec[0], 0.0)
+		p1.anim.seek(use_prog * p1.anim.get_animation(spec[0]).length, true)
+		_update_board(p1, 1.0, true)
+		var lf := _bone_world(p1, "LeftFoot"); var rf := _bone_world(p1, "RightFoot")
+		var bpos: Vector3 = p1.board.pos
+		var xz := Vector2(bpos.x - (lf.x + rf.x) * 0.5, bpos.z - (lf.z + rf.z) * 0.5).length()
+		print("PORT_TEST board ", spec[0], " prog=", use_prog, " best_y=", best_y,
+			" state=", p1.board_state, " pos=", bpos, " lf=", lf, " rf=", rf, " xz_off=", xz)
+		_check("board tracks feet " + spec[0], xz < 0.55 and p1.board_state == spec[1]
+			and (spec[1] == "ground" or bpos.y > 0.18))
+	_play_named(p1, "KickflipStrike", 0.0)
+	p1.anim.seek(0.68 * p1.anim.get_animation("KickflipStrike").length, true)
+	_update_board(p1, 1.0, true)
+	p1.root.position = Vector3(-0.9, 0.05, 0); cpu.root.position = Vector3(1.6, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0; p1.root.rotation.y = PI/2.0; cpu.root.rotation.y = -PI/2.0
+	_update_board(p1, 1.0, true)
+	for i in 30: _update_camera(0.05)
+	await _save_shot("res://screenshot-thema-board.png")
+	_check("nate gun mounted", cpu.weapon != null)
+	p1.root.position = Vector3(-1.1, 0.05, 0); cpu.root.position = Vector3(1.0, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0; p1.root.rotation.y = PI/2.0; cpu.root.rotation.y = -PI/2.0
+	_play(p1, "idle"); _play(cpu, "idle")
+	for i in 30: _update_camera(0.05)
+	await _save_shot("res://screenshot-phase2-thema-nate.png")
+	sel_p1 = "Ramon"; sel_cpu = "Gordan"; sel_arena = 6
+	_start_fight()
+	await get_tree().create_timer(0.4).timeout
+	_check("ramon mouse+tablet dual", p1.weapons.size() == 2)
+	_check("gordan gloves mounted", cpu.weapon != null)
+	# arena camera framing: Eclipse pulls back, Briefing tightens
+	_build_arena(8)
+	_check("eclipse cam bound/fov", bound_x == 9.0 and camera.fov == 66.0)
+	for i in 30: _update_camera(0.05)
+	await _save_shot("res://screenshot-phase2-eclipse.png")
+	_build_arena(9)
+	_check("briefing cam bound/fov", bound_x == 6.5 and camera.fov == 58.0)
+	# special is per-fighter (Nate Fist Burst via family, Jeremy Cast Howl)
+	_check("special names", _move_set("Jeremy").special[0] == "Cast Howl"
+		and _move_set("Nate").special[0] == "Fist Burst"
+		and _move_set("Thema").special[0] == "Skate Plant"
+		and _move_set("Gina").special[0] == "Blade Rise")
+	# screenshot: Erica vs Simon @ BurgerBell, katana combo
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4
+	_start_fight()
+	await get_tree().create_timer(0.4).timeout
+	p1.root.position = Vector3(-1.1, 0.05, 0); cpu.root.position = Vector3(1.0, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0
+	p1.root.rotation.y = PI / 2.0; cpu.root.rotation.y = -PI / 2.0
+	p1.lock = 0.0; _play(p1, "idle"); _play(cpu, "idle")
+	for i in 30: _update_camera(0.05)
+	await get_tree().create_timer(0.55).timeout
+	_update_hud()
+	var img := get_viewport().get_texture().get_image()
+	if img and img.get_width() > 0:
+		img.save_png("res://screenshot-port.png")
+		print("PORT_TEST screenshot ", img.get_width(), "x", img.get_height())
+	print("PORT_TEST DONE failures=", test_failures)
+	get_tree().quit(1 if test_failures > 0 else 0)
+
+
+func _run_board_demo() -> void:
+	# Thema Meshy skate chain with board tracking, for movie capture.
+	p1.root.position = Vector3(-0.6, 0.05, 0); cpu.root.position = Vector3(2.6, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0
+	p1.root.rotation.y = PI / 2.0; cpu.root.rotation.y = -PI / 2.0
+	camera.global_position = Vector3(-0.5, 1.15, 4.1)
+	camera.look_at(Vector3(-0.5, 1.0, 0))
+	p1.anim.speed_scale = 1.5
+	for clip in ["BoardDraw", "GrindDash", "KickflipStrike", "RailUpper", "ShieldSpin", "CometSlam"]:
+		hud.move.text = "Thema: " + clip
+		_play_named(p1, clip, 0.05)
+		var clen: float = p1.anim.get_animation(clip).length
+		var t := 0.0
+		while t < clen / 1.5:
+			await get_tree().process_frame
+			t += get_process_delta_time()
+			camera.global_position = Vector3(-0.5, 1.15, 4.1)
+			camera.look_at(Vector3(-0.5, 1.0, 0))
+			_update_hud()
+	print("BOARD DEMO DONE")
+	get_tree().quit(0)
+
+func _run_demo() -> void:
+	await get_tree().create_timer(1.0).timeout
+	p1.root.position = Vector3(-1.0, 0.05, 0); cpu.root.position = Vector3(1.0, 0, 0)
+	p1.facing = 1.0
+	_attack(p1, cpu, false)
+	await get_tree().create_timer(1.2).timeout
+	p1.lock = 0.0; _attack(p1, cpu, true)
+	await get_tree().create_timer(1.2).timeout
+	print("DEMO DONE")
+	get_tree().quit(0)
