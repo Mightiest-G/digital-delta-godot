@@ -4,6 +4,14 @@ Binary assets are excluded from this code-only repo. Expected layout under `asse
 
 | Path | Bytes |
 |---|---|
+| assets/audio/arena_bought_grave_instrumental.mp3 | 4129689 |
+| assets/audio/menu_delta_glow_instrumental.mp3 | 1405640 |
+| assets/audio/sfx/block.mp3 | 8493 |
+| assets/audio/sfx/hit_heavy.mp3 | 6957 |
+| assets/audio/sfx/hit_light.mp3 | 6957 |
+| assets/audio/sfx/special.mp3 | 10029 |
+| assets/audio/sfx/ult.mp3 | 7725 |
+| assets/audio/sfx/win.mp3 | 40795 |
 | assets/erica.glb | 15720972 |
 | assets/erica_Erica_Energy_Blade_basecolor.jpg | 402030 |
 | assets/erica_Erica_Energy_Blade_normal.jpg | 221301 |

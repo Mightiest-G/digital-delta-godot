@@ -181,6 +181,13 @@ var combo := 0
 var combo_timer := 0.0
 var cpu_timer := 1.0
 var cpu_state := "approach"
+var cpu_vs_cpu := false
+var clip_time := 0.0
+var clip_end_wait := 0.0
+var cpu_brain: Dictionary = {}
+var p1_brain: Dictionary = {}
+var ai_stats := {"p1": {"attack":0,"heavy":0,"block":0,"dodge":0,"special":0,"ult":0,"jump":0,"punish":0,"bait":0},
+	"cpu": {"attack":0,"heavy":0,"block":0,"dodge":0,"special":0,"ult":0,"jump":0,"punish":0,"bait":0}}
 var training_dummy := false
 var test_mode := false
 var demo_mode := false
@@ -195,6 +202,10 @@ var story_stage := 0
 var prev_keys := {}
 var queued_keys := {}
 var sfx: AudioStreamPlayer
+var bgm: AudioStreamPlayer
+var bgm_kind := ""
+var bgm_muted := false
+var bgm_cache := {}
 const STORY_LADDER := ["Milky","Pink","Damon","Nefarious","MaliceKing"]
 var bound_x := BOUND_X
 
@@ -209,9 +220,13 @@ func _ready() -> void:
 		if a.begins_with("--cpu="): sel_cpu = a.trim_prefix("--cpu=")
 		if a.begins_with("--arena="): sel_arena = clampi(int(a.trim_prefix("--arena=")), 0, 9)
 		if a == "--story": game_mode = "Story"
+		if a == "--cpu-vs-cpu": cpu_vs_cpu = true
+		if a.begins_with("--seed="): rng.seed = int(a.trim_prefix("--seed="))
 	_build_lights()
 	_build_sfx()
-	for r in ROSTER: ResourceLoader.load_threaded_request(_fighter_path(r[0]))  # warm cache, kills first-load hitch
+	_build_bgm()
+	if not cpu_vs_cpu:
+		for r in ROSTER: ResourceLoader.load_threaded_request(_fighter_path(r[0]))  # warm cache, kills first-load hitch
 	arena_root = Node3D.new(); add_child(arena_root)
 	camera = Camera3D.new(); camera.position = Vector3(0, 1.55, 5.5); camera.near = 2.8  # clip arena foreground (desks/rubble) between camera and fighters
 	add_child(camera)
@@ -229,9 +244,11 @@ func _ready() -> void:
 		demo_mode = true; reel_mode = true  # freeze AI/input; reel drives the action
 		sel_p1 = "Ramon"; sel_cpu = "Simon"; sel_arena = 7
 		_start_fight(); _run_reel()
-	elif test_mode or demo_mode:
+	elif test_mode or demo_mode or cpu_vs_cpu:
 		_start_fight()
+		if cpu_vs_cpu: hud.center.text = "CPU vs CPU"
 	print("PORT roster=", ROSTER.size(), " arenas=", ARENAS.size(), " weapons=", WEAPONS.size(), " mode=", mode)
+	_play_bgm("arena" if mode == "fight" else "menu")
 	if test_mode: _run_tests()
 	if board_demo: _run_board_demo()
 	elif demo_mode and not reel_mode: _run_demo()
@@ -432,7 +449,7 @@ func _mat(c: Color) -> StandardMaterial3D:
 func _build_lights() -> void:
 	sun_light = DirectionalLight3D.new()
 	sun_light.rotation_degrees = Vector3(-50, -30, 0); sun_light.light_energy = 1.25
-	sun_light.shadow_enabled = true
+	sun_light.shadow_enabled = not cpu_vs_cpu  # capture perf
 	add_child(sun_light)
 	fill_light = OmniLight3D.new()
 	fill_light.position = Vector3(0, 4.5, 3.5); fill_light.light_energy = 0.0
@@ -585,7 +602,7 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	var f := {"id": id, "root": root, "model": model, "anim": anim, "map": _anim_map(id),
 		"hp": 100.0, "data": 0.0, "facing": 1.0 if is_player else -1.0,
 		"state": "Idle", "lock": 0.0, "hurt": hurt, "hit": hit, "hit_shape": hts,
-		"chain": 0, "chain_timer": 0.0, "last_move": "", "vy": 0.0,
+		"chain": 0, "chain_timer": 0.0, "last_move": "", "vy": 0.0, "special_cd": 0.0,
 		"is_player": is_player, "ground_drop": 0.0, "idle_drop": 0.0, "weapon": null, "weapons": [], "board": {}, "board_state": ""}
 	_ground_fighter(f)
 	_mount_weapon(f)
@@ -873,7 +890,7 @@ func _build_hud() -> void:
 		tb.button_down.connect(func() -> void: _touch(act, true))
 		tb.button_up.connect(func() -> void: _touch(act, false))
 	hud.help = _label(layer, Vector2(30, 672), 16,
-		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) P pause F9 dummy V arena R restart Esc select | 2P: arrows + , . / M")
+		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) P pause N music F9 dummy V arena R restart Esc select | 2P: arrows + , . / M")
 
 var touch_held := {}
 func _touch(act: String, down: bool) -> void:
@@ -996,6 +1013,8 @@ func _start_fight() -> void:
 	cpu = _make_fighter(sel_cpu, Vector3(2.5, 0, 0), false)
 	p1.facing = 1.0; cpu.facing = -1.0
 	p1_rounds = 0; cpu_rounds = 0; round_num = 1; match_over = false; cpu_timer = 1.2
+	cpu_brain = _new_brain(); p1_brain = _new_brain(); clip_time = 0.0; clip_end_wait = 0.0
+	for side in ai_stats: for k in ai_stats[side]: ai_stats[side][k] = 0
 	_reset_round_state()
 	mode = "fight"
 	select_layer.visible = false
@@ -1003,9 +1022,16 @@ func _start_fight() -> void:
 	hud.p1_name.text = _roster_entry(sel_p1)[1].to_upper()
 	hud.cpu_name.text = _roster_entry(sel_cpu)[1].to_upper()
 	print("PORT fight ", sel_p1, " vs ", sel_cpu, " @ ", ARENAS[sel_arena][0], " ", game_mode)
+	_play_bgm("arena")
 
 func _reset_round_state() -> void:
 	p1.hp = 100.0; cpu.hp = 100.0; p1.data = 0.0; cpu.data = 0.0; timer_left = 99.0; round_over = false; paused_game = false
+	p1.special_cd = 0.0; cpu.special_cd = 0.0
+	for brain in [cpu_brain, p1_brain]:  # pattern memory (seen_*) persists across rounds
+		if not brain.is_empty():
+			brain.timer = 1.2; brain.whiff_t = 0.0; brain.bait_t = 0.0; brain.plan = ""
+			brain.foe_was_attacking = false; brain.air_attack_done = false
+	cpu_timer = 1.2
 	combo = 0; hud.center.text = ""; hud.combo.text = ""; hud.move.text = ""
 	if hud.has("banner"):
 		hud.banner.text = ""; hud.banner_sub.text = ""; hud.banner_bg.visible = false
@@ -1032,21 +1058,22 @@ func _strike(atk: Dictionary, def: Dictionary, step: Array, heavy: bool) -> void
 		_apply_hit(atk, def, float(step[1]), heavy, float(step[2]), float(step[3]))
 	else:
 		print("PORT whiff ", atk.id, " ", step[0], " -> ", def.id)
+		_open_punish(def, 0.85)  # whiffed swing = punish window for the defender AI
 
 func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 		knock := 3.0, launch := 0.5) -> void:
 	if round_over: return
 	var blocking: bool = def.state == "BlockHold"
 	if def.state == "Dodge":
-		print("PORT dodged ", def.id); return
+		print("PORT dodged ", def.id); _open_punish(def, 0.85); return
 	if blocking:
 		def.hp = maxf(0.0, def.hp - maxf(1.0, dmg * 0.1))
 		def.lock = maxf(def.lock, 0.22 if heavy else 0.14)  # blockstun
 		def.root.position.x = clampf(def.root.position.x + atk.facing * 0.18, -bound_x, bound_x)
-		_play(def, "block", 0.05); _sfx(180.0, 0.07)
+		_play(def, "block", 0.05); _sfx_named("block"); _open_punish(def, 0.5)
 	else:
 		def.hp = maxf(0.0, def.hp - dmg)
-		_play(def, "hurt", 0.05); _sfx(90.0 if heavy else 140.0, 0.09)
+		_play(def, "hurt", 0.05); _sfx_named("hit_heavy" if heavy else "hit_light")
 		def.state = "Hurt"; def.lock = 0.55 if heavy else 0.4
 		def.root.position.x = clampf(def.root.position.x + atk.facing * knock * 0.11,
 			-bound_x, bound_x)
@@ -1100,8 +1127,10 @@ func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
 
 func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 	# Per-fighter special (30 DATA): Unity FighterMoves special / Delta Wave.
-	if f.data < 30.0 or round_over: return
-	f.data -= 30.0
+	# 2s cooldown on top of the DATA cost: a banked gauge must not spam waves
+	# (CPU-vs-CPU clip: 3 waves in 1.2s before this gate).
+	if f.data < 30.0 or round_over or float(f.get("special_cd", 0.0)) > 0.0: return
+	f.data -= 30.0; f.special_cd = 2.0
 	var ms := _move_set(f.id)
 	var step: Array = ms.special
 	f.last_move = step[0]; f.lock = float(step[6]); f.state = "Attack"
@@ -1118,6 +1147,7 @@ func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 	waves.append({"area": area, "dir": f.facing, "atk": f, "def": foe, "life": 1.6,
 		"dmg": float(step[1]), "knock": float(step[2]), "launch": float(step[3])})
 	if hud.has("move") and f.is_player: hud.move.text = "%s: %s" % [f.id, step[0]]
+	_sfx_named("special")
 	print("PORT special ", f.id, " ", step[0])
 
 func _ult(f: Dictionary, foe: Dictionary) -> void:
@@ -1125,7 +1155,7 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 	f.data = 0.0
 	f.state = "Attack"; f.lock = maxf(f.lock, 0.85); f.last_move = "Chronos Connection"
 	_play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.05)
-	_sfx(520.0, 0.35)
+	_sfx_named("ult")
 	hud.center.text = "CHRONOS CONNECTION"
 	print("PORT ult ", f.id)
 	var d := absf(foe.root.position.x - f.root.position.x)
@@ -1138,7 +1168,7 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 func _end_round(player_won: bool, reason: String, draw := false) -> void:
 	if round_over: return
 	round_over = true
-	_sfx(660.0, 0.3)
+	_sfx_named("win")
 	if draw: pass
 	elif player_won: p1_rounds += 1
 	else: cpu_rounds += 1
@@ -1172,15 +1202,55 @@ func _end_round(player_won: bool, reason: String, draw := false) -> void:
 # ---------- audio / input helpers ----------
 func _build_sfx() -> void:
 	sfx = AudioStreamPlayer.new(); add_child(sfx)
-func _sfx(freq: float, dur: float) -> void:
-	if not sfx or test_mode: return
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_8_BITS; stream.mix_rate = 22050
-	var frames := int(22050.0 * dur); var data := PackedByteArray(); data.resize(frames)
-	for i in frames:
-		var t := float(i) / 22050.0
-		data[i] = int(128.0 + 90.0 * sin(TAU * freq * t) * (1.0 - float(i) / frames))
-	stream.data = data; sfx.stream = stream; sfx.play()
+# Instrumental BGM only (Gabriel's pick): menu = Delta Glow instrumental
+# (vocal-separated from the opening song), arena = Bought The Grave
+# instrumental. No Creamy tracks, NOT Heart Of A Target. Fresh Flow
+# tracks later. N mutes.
+func _build_bgm() -> void:
+	bgm = AudioStreamPlayer.new(); add_child(bgm)
+const BGM_FILES := {"menu": "menu_delta_glow_instrumental.mp3",
+	"arena": "arena_bought_grave_instrumental.mp3"}
+func _bgm_stream(kind: String) -> AudioStreamMP3:
+	if bgm_cache.has(kind): return bgm_cache[kind]
+	var path: String = "res://assets/audio/" + BGM_FILES[kind]
+	if not ResourceLoader.exists(path):
+		print("PORT BGM missing ", path); return null
+	var stream: AudioStreamMP3 = load(path).duplicate()
+	stream.loop = true
+	bgm_cache[kind] = stream
+	return stream
+func _play_bgm(kind: String) -> void:
+	if test_mode or bgm == null: return
+	var track := kind
+	if track == bgm_kind and bgm.playing: return
+	var stream := _bgm_stream(track)
+	if stream == null: return
+	bgm_kind = track
+	bgm.stream = stream
+	bgm.volume_db = -14.0 if track == "menu" else -11.0
+	bgm.pitch_scale = 1.0
+	if not bgm_muted: bgm.play()
+	print("PORT BGM ", track, " arena=", sel_arena)
+# Real SFX (Gabriel's generated sets, trimmed): hit_light=Punch Impact,
+# hit_heavy=Kick Impact, special=Electric Shock, win=Victory Stinger
+# (Creamy Chronicles SFX, local); block=Shield Block, ult=Critical Hit
+# Ding (Rich Integrity SFX, also on R2 rich-integrity-assets/audio/).
+var sfx_cache := {}
+var sfx_pool: Array[AudioStreamPlayer] = []
+func _sfx_named(name: String) -> void:
+	if test_mode: return
+	if not sfx_cache.has(name):
+		var path := "res://assets/audio/sfx/" + name + ".mp3"
+		if not ResourceLoader.exists(path):
+			print("PORT SFX missing ", path); return
+		sfx_cache[name] = load(path)
+	if sfx_pool.is_empty():
+		for i in 8:
+			var pl := AudioStreamPlayer.new(); add_child(pl); sfx_pool.append(pl)
+	for pl in sfx_pool:
+		if not pl.playing:
+			pl.stream = sfx_cache[name]; pl.volume_db = -6.0; pl.play(); return
+	sfx_pool[0].stream = sfx_cache[name]; sfx_pool[0].play()
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		queued_keys[event.physical_keycode] = true
@@ -1215,72 +1285,199 @@ func _update_p2(delta: float) -> void:
 		else:
 			cpu.state = "Idle"; _play(cpu, "idle")
 
-# ---------- AI (Unity FightMatch.Think port) ----------
+# ---------- AI (Unity FightMatch.Think port + pattern brain) ----------
+# One brain for both sides: shipped CPU uses cpu_brain, --cpu-vs-cpu gives
+# P1 the same brain (p1_brain). Fixes from the 2026-12-25 CPU-vs-CPU clip:
+# special spam (2s cooldown in _delta_wave + AI gate), no jumping (jump-in
+# attacks + jump/dodge vs waves), pure-dice defense (one read per incoming
+# attack, chance grows as it sees more attacks), no whiff punish (whiff /
+# dodged / blocked swings open a punish window), no baiting (step out/in
+# just outside attack range).
+func _new_brain() -> Dictionary:
+	return {"timer": 1.2, "decide_t": 0.0, "jump_cd": 2.0, "bait_cd": 3.0,
+		"bait_t": 0.0, "whiff_t": 0.0, "seen_attacks": 0, "seen_specials": 0,
+		"foe_was_attacking": false, "plan": "", "plan_t": 0.0,
+		"air_attack_done": false, "bait_counted": false}
+
+func _defense_chance(brain: Dictionary) -> float:
+	# Reads the pattern: 30% cold, +3% per attack seen, cap 65%.
+	return 0.30 + minf(0.35, float(brain.seen_attacks) * 0.03)
+
+func _open_punish(def: Dictionary, secs: float) -> void:
+	if not def.is_player:
+		if not cpu_brain.is_empty(): cpu_brain.whiff_t = maxf(cpu_brain.whiff_t, secs)
+	elif cpu_vs_cpu and not p1_brain.is_empty():
+		p1_brain.whiff_t = maxf(p1_brain.whiff_t, secs)
+
 func _think() -> Dictionary:
-	# Returns command: move (-1/0/1 toward player sign applied), run, attack, heavy
-	var d: float = p1.root.position.x - cpu.root.position.x
+	# Shipped CPU wrapper (tests/harness call this); cpu_timer stays the
+	# externally visible decision timer.
+	if cpu_brain.is_empty(): cpu_brain = _new_brain()
+	cpu_brain.timer = minf(cpu_brain.timer, cpu_timer) if cpu_timer < cpu_brain.timer else cpu_timer
+	return _think_for(cpu, p1, cpu_brain, "cpu", true)
+
+func _think_for(me: Dictionary, foe: Dictionary, brain: Dictionary, side: String, can_decide: bool) -> Dictionary:
+	# Returns command: move (-1/0/1 world sign), run, attack, heavy, state
+	var d: float = foe.root.position.x - me.root.position.x
 	var dist := absf(d)
 	var cmd := {"move": 0.0, "run": false, "attack": false, "heavy": false, "state": "wait"}
-	if training_dummy:
+	if training_dummy and side == "cpu":
 		# Unity F9 dummy: closes in, does not attack, still takes hits
 		if dist > 1.85: cmd.move = signf(d)
 		cmd.run = dist > 3.2
 		cmd.state = "dummy"
 		return cmd
-	if p1.state == "Attack" and dist < 2.6 and cpu.lock <= 0.0 and cpu_timer <= 0.0 and rng.randf() < 0.30:
-		cmd.state = "block" if rng.randf() < 0.65 else "dodge"; return cmd
-	if cpu.data >= 100.0 and dist < 4.2: cmd.state = "ult"; return cmd
-	if cpu.data >= 30.0 and dist > 2.6 and dist < 6.5 and rng.randf() < 0.5:
+	# --- pattern read: one defense roll per incoming attack (edge), not
+	# per-frame dice. Chance grows with attacks seen; block preferred once
+	# the foe has shown a habit (seen >= 5).
+	var foe_attacking: bool = foe.state == "Attack"
+	if foe_attacking and not brain.foe_was_attacking:
+		brain.seen_attacks += 1
+		if dist < 2.6 and me.lock <= 0.0 and rng.randf() < _defense_chance(brain):
+			var block_p := 0.8 if brain.seen_attacks >= 5 else 0.65
+			brain.plan = "block" if rng.randf() < block_p else "dodge"
+			brain.plan_t = 0.45
+	brain.foe_was_attacking = foe_attacking
+	# --- dodge / jump incoming specials (wave headed at me, one roll each)
+	for w in waves:
+		if w.def == me and not w.get("ai_rolled", false):
+			var gap: float = (me.root.position.x - w.area.position.x) * w.dir
+			if gap > 0.0 and gap < 2.8:
+				w.ai_rolled = true
+				brain.seen_specials += 1
+				if me.lock <= 0.0 and rng.randf() < 0.75:
+					brain.plan = "jump" if rng.randf() < 0.35 else "dodge"
+					brain.plan_t = 0.45
+	if brain.plan != "" and brain.plan_t > 0.0 and me.lock <= 0.0 \
+			and (brain.timer <= 0.0 or brain.plan in ["dodge", "jump"]):
+		cmd.state = brain.plan; brain.plan = ""; return cmd
+	if me.data >= 100.0 and dist < 4.2: cmd.state = "ult"; return cmd
+	# --- whiff punish: foe swung and missed / got dodged / got blocked
+	if brain.whiff_t > 0.0 and me.lock <= 0.0:
+		if dist < 3.0:
+			cmd.state = "punish"; cmd.attack = true; cmd.heavy = dist < 1.9
+			brain.whiff_t = 0.0; return cmd
+		elif dist < 4.2:
+			cmd.state = "punish"; cmd.move = signf(d); cmd.run = true; return cmd
+	if me.data >= 30.0 and float(me.get("special_cd", 0.0)) <= 0.0 \
+			and dist > 1.6 and dist < 6.5 and can_decide and rng.randf() < 0.7:
 		cmd.state = "special"; return cmd
-	var juggle: bool = not p1.root.is_on_floor() and p1.root.position.y > 0.4
+	var juggle: bool = foe.root.position.y > 0.4
 	if juggle and dist < 3.4:
 		cmd.move = signf(d); cmd.run = true; cmd.state = "juggle"
 		if dist < 2.2: cmd.attack = true
 	elif dist > 2.45:
+		# --- jump-in from mid range (was: AI never left the ground)
+		if dist < 4.8 and brain.jump_cd <= 0.0 and me.lock <= 0.0 \
+				and me.root.position.y <= 0.05 and can_decide and rng.randf() < 0.6:
+			cmd.state = "jump"; return cmd
+		# --- bait: hover just outside attack range, step out then in
+		if brain.bait_t > 0.0:
+			cmd.state = "bait"
+			cmd.move = -signf(d) if brain.bait_t > 0.4 else signf(d)
+			cmd.run = brain.bait_t <= 0.4
+			return cmd
+		if dist < 3.6 and brain.bait_cd <= 0.0 and can_decide and rng.randf() < 0.4:
+			brain.bait_t = 0.8; brain.bait_cd = rng.randf_range(2.5, 4.0); brain.bait_counted = false
+			cmd.state = "bait"; cmd.move = -signf(d); return cmd
 		cmd.move = signf(d); cmd.run = dist > 4.5; cmd.state = "approach"
 	elif dist < 1.1 and rng.randf() < 0.25:
 		cmd.move = -signf(d); cmd.state = "strafe-back"
 	else:
 		cmd.state = "attack-range"
-		if cpu_timer <= 0.0:
+		if brain.timer <= 0.0:
 			cmd.attack = true
 			cmd.heavy = rng.randf() < 0.35
 	return cmd
 
 func _update_cpu(delta: float) -> void:
 	if test_mode or demo_mode or round_over or mode != "fight": return
-	cpu_timer -= delta
 	cpu.lock = maxf(0.0, cpu.lock - delta)
-	var d: float = p1.root.position.x - cpu.root.position.x
-	if d != 0.0: cpu.facing = signf(d)
-	cpu.root.rotation.y = PI / 2.0 * cpu.facing
-	var cmd := _think()
-	cpu_state = cmd.state
 	if two_player:
 		_update_p2(delta); return
-	if cmd.state == "block" and cpu.lock <= 0.0:
-		cpu.state = "BlockHold"; cpu.lock = 0.35; cpu_timer = 1.4; _play(cpu, "block")
-	elif cmd.state == "dodge" and cpu.lock <= 0.0:
-		cpu.state = "Dodge"; cpu.lock = 0.55; cpu_timer = 1.4; _play(cpu, "dodge", 0.07)
-		cpu.root.position.x = clampf(cpu.root.position.x - cpu.facing * 1.4, -bound_x, bound_x)
-	elif cmd.state == "ult" and cpu.lock <= 0.0:
-		_ult(cpu, p1); cpu_timer = 1.2
-	elif cmd.state == "special" and cpu.lock <= 0.0:
-		_delta_wave(cpu, p1); cpu_timer = rng.randf_range(1.0, 1.6)
-	elif cmd.attack and cpu.lock <= 0.0:
-		cpu_timer = rng.randf_range(0.9, 1.7)
-		if cpu.id == "Milky" and rng.randf() < 0.2:
-			_play(cpu, "heavy", 0.07); cpu.lock = 1.0  # ChestBeat taunt, no damage
+	if cpu_brain.is_empty(): cpu_brain = _new_brain()
+	cpu_brain.timer = minf(cpu_brain.timer, cpu_timer)  # external reset (harness) wins
+	_update_ai(delta, cpu, p1, cpu_brain, "cpu")
+	cpu_timer = cpu_brain.timer
+
+func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary, side: String) -> void:
+	if round_over or mode != "fight": return
+	brain.timer -= delta
+	brain.decide_t = maxf(0.0, brain.decide_t - delta)
+	brain.jump_cd = maxf(0.0, brain.jump_cd - delta)
+	brain.bait_cd = maxf(0.0, brain.bait_cd - delta)
+	brain.bait_t = maxf(0.0, brain.bait_t - delta)
+	brain.whiff_t = maxf(0.0, brain.whiff_t - delta)
+	brain.plan_t = maxf(0.0, brain.plan_t - delta)
+	if brain.plan_t <= 0.0: brain.plan = ""
+	var d: float = foe.root.position.x - me.root.position.x
+	if d != 0.0: me.facing = signf(d)
+	me.root.rotation.y = PI / 2.0 * me.facing
+	# airborne: drift toward foe, jump-in attack in range, land clean
+	if me.root.position.y > 0.05 and me.state == "Jump":
+		me.root.position.x = clampf(me.root.position.x + signf(d) * RUN_SPEED * 0.72 * delta, -bound_x, bound_x)
+		if absf(d) < 2.1 and not brain.air_attack_done and me.lock <= 0.0:
+			brain.air_attack_done = true
+			ai_stats[side].attack += 1; ai_stats[side].heavy += 1
+			print("PORT_AI t=%.1f %s JUMP-IN dist=%.2f" % [clip_time, side, absf(d)])
+			_attack(me, foe, true)
+			brain.timer = rng.randf_range(0.9, 1.5)
+		return
+	if me.state == "Jump" and me.root.position.y <= 0.05:
+		me.state = "Idle"; brain.air_attack_done = false
+	var can_decide: bool = brain.decide_t <= 0.0
+	var cmd := _think_for(me, foe, brain, side, can_decide)
+	if can_decide: brain.decide_t = 0.35
+	if side == "cpu": cpu_state = cmd.state
+	if cmd.state == "block" and me.lock <= 0.0:
+		me.state = "BlockHold"; me.lock = 0.35; brain.timer = 1.4; _play(me, "block")
+		ai_stats[side].block += 1
+		print("PORT_AI t=%.1f %s BLOCK seen=%d" % [clip_time, side, brain.seen_attacks])
+	elif cmd.state == "dodge" and me.lock <= 0.0:
+		me.state = "Dodge"; me.lock = 0.55; brain.timer = 1.4; _play(me, "dodge", 0.07)
+		me.root.position.x = clampf(me.root.position.x - me.facing * 1.4, -bound_x, bound_x)
+		ai_stats[side].dodge += 1
+		print("PORT_AI t=%.1f %s DODGE seen=%d" % [clip_time, side, brain.seen_attacks])
+	elif cmd.state == "jump" and me.lock <= 0.0 and me.root.position.y <= 0.05:
+		me.state = "Jump"; me.lock = 0.25; brain.timer = 0.5
+		brain.jump_cd = rng.randf_range(2.0, 3.5); brain.air_attack_done = false
+		if me.is_player: me.root.velocity.y = 6.8
+		else: me.vy = 6.8
+		_play(me, "jump", 0.07)
+		ai_stats[side].jump += 1
+		print("PORT_AI t=%.1f %s JUMP dist=%.2f" % [clip_time, side, absf(d)])
+	elif cmd.state == "ult" and me.lock <= 0.0:
+		_ult(me, foe); brain.timer = 1.2
+		ai_stats[side].ult += 1
+		print("PORT_AI t=%.1f %s ULT" % [clip_time, side])
+	elif cmd.state == "special" and me.lock <= 0.0:
+		_delta_wave(me, foe); brain.timer = rng.randf_range(1.2, 1.8)
+		ai_stats[side].special += 1
+		print("PORT_AI t=%.1f %s SPECIAL cd=2.0" % [clip_time, side])
+	elif cmd.attack and me.lock <= 0.0:
+		brain.timer = rng.randf_range(0.9, 1.7)
+		ai_stats[side].attack += 1
+		if cmd.heavy: ai_stats[side].heavy += 1
+		if cmd.state == "punish":
+			ai_stats[side].punish += 1
+			print("PORT_AI t=%.1f %s PUNISH dist=%.2f" % [clip_time, side, absf(d)])
+		if me.id == "Milky" and rng.randf() < 0.2:
+			_play(me, "heavy", 0.07); me.lock = 1.0  # ChestBeat taunt, no damage
 			print("PORT milky chestbeat taunt")
 		else:
-			_attack(cpu, p1, cmd.heavy)
-	elif cmd.move != 0.0 and cpu.lock <= 0.0:
+			_attack(me, foe, cmd.heavy)
+	elif cmd.move != 0.0 and me.lock <= 0.0:
+		if cmd.state == "bait" and not brain.get("bait_counted", false):
+			brain.bait_counted = true
+			ai_stats[side].bait += 1
+			print("PORT_AI t=%.1f %s BAIT dist=%.2f" % [clip_time, side, absf(d)])
 		var spd := RUN_SPEED * 0.85 if cmd.run else WALK_SPEED
-		cpu.root.position.x = clampf(cpu.root.position.x + cmd.move * spd * delta, -bound_x, bound_x)
-		_play(cpu, "run" if cmd.run else "walk")
-	elif cpu.lock <= 0.0:
-		if cpu.state in ["BlockHold", "Dodge"]: cpu.state = "Idle"
-		_play(cpu, "idle")
+		me.root.position.x = clampf(me.root.position.x + cmd.move * spd * delta, -bound_x, bound_x)
+		if me.is_player: me.state = "Idle"
+		_play(me, "run" if cmd.run else "walk")
+	elif me.lock <= 0.0:
+		if me.state in ["BlockHold", "Dodge"]: me.state = "Idle"
+		_play(me, "idle")
 
 # ---------- main loop ----------
 func _physics_process(delta: float) -> void:
@@ -1300,6 +1497,8 @@ func _physics_process(delta: float) -> void:
 	p1.lock = maxf(0.0, p1.lock - delta)
 	p1.chain_timer = maxf(0.0, p1.chain_timer - delta)
 	cpu.chain_timer = maxf(0.0, cpu.chain_timer - delta)
+	p1.special_cd = maxf(0.0, float(p1.get("special_cd", 0.0)) - delta)
+	cpu.special_cd = maxf(0.0, float(cpu.get("special_cd", 0.0)) - delta)
 	if cpu.root.position.y > 0.0 or cpu.vy > 0.0:
 		cpu.vy -= 20.0 * delta
 		cpu.root.position.y = maxf(0.0, cpu.root.position.y + cpu.vy * delta)
@@ -1318,15 +1517,21 @@ func _physics_process(delta: float) -> void:
 		if _pressed(KEY_R):
 			p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false; _start_round()
 		if _pressed(KEY_ESCAPE):
-			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select(); return
+			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select(); _play_bgm("menu"); return
 		if _pressed(KEY_P):
 			paused_game = not paused_game
 			hud.center.text = "PAUSED — P resume" if paused_game else ""
+			if bgm: bgm.stream_paused = paused_game
+		if _pressed(KEY_N):
+			bgm_muted = not bgm_muted
+			if bgm_muted: bgm.stop()
+			elif bgm_kind != "": bgm.play()
+			print("PORT BGM muted=", bgm_muted)
 		if paused_game: return
 		if match_over and _pressed(KEY_ENTER) and game_mode == "Story" \
 				and p1_rounds >= 2 and story_stage < STORY_LADDER.size() - 1:
 			story_stage += 1; _start_fight(); return
-	if not test_mode and not demo_mode and not round_over:
+	if not test_mode and not demo_mode and not round_over and not cpu_vs_cpu:
 		if Input.is_physical_key_pressed(KEY_A) or touch_held.get("left", false): move -= 1
 		if Input.is_physical_key_pressed(KEY_D) or touch_held.get("right", false): move += 1
 		if not two_player:
@@ -1342,6 +1547,7 @@ func _physics_process(delta: float) -> void:
 			print("PORT training dummy ", training_dummy)
 		if _pressed(KEY_V):
 			_build_arena((sel_arena + 1) % ARENAS.size())
+			_play_bgm("arena")
 		if p1.lock <= 0.0:
 			if _pressed(KEY_J) or Input.is_joy_button_pressed(0, JOY_BUTTON_X): _attack(p1, cpu, false)
 			elif _pressed(KEY_K) or Input.is_joy_button_pressed(0, JOY_BUTTON_Y): _attack(p1, cpu, true)
@@ -1355,14 +1561,15 @@ func _physics_process(delta: float) -> void:
 				p1.state = "BlockHold"; _play(p1, "block")
 	if p1.state == "BlockHold" and not Input.is_physical_key_pressed(KEY_B) \
 			and not Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER) \
-			and not test_mode and not demo_mode:
+			and not test_mode and not demo_mode and not cpu_vs_cpu:
 		p1.state = "Idle"
 	if not p1.root.is_on_floor():
 		p1.root.velocity.y -= 20.0 * delta
 	elif not test_mode and not demo_mode and not round_over \
-			and (Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)) and p1.lock <= 0.0:
+			and not cpu_vs_cpu and (Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)) and p1.lock <= 0.0:
 		p1.root.velocity.y = 6.8
 		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07)
+	if cpu_vs_cpu: move = 0.0
 	var running := Input.is_physical_key_pressed(KEY_SHIFT)
 	if p1.lock > 0.0 and p1.state != "Dodge":
 		p1.root.velocity.x = move_toward(p1.root.velocity.x, 0.0, 24.0 * delta)
@@ -1378,7 +1585,7 @@ func _physics_process(delta: float) -> void:
 	cpu.root.position.z = 0.0
 	p1.root.rotation.y = move_toward(p1.root.rotation.y, PI / 2.0 * p1.facing, TURN_CAP * delta)
 	var speed := absf(p1.root.velocity.x)
-	if p1.lock <= 0.0 and p1.root.is_on_floor() and p1.state != "BlockHold" and not round_over and not board_demo:
+	if p1.lock <= 0.0 and p1.root.is_on_floor() and p1.state != "BlockHold" and not round_over and not board_demo and not cpu_vs_cpu:
 		p1.state = "Idle" if speed < 0.12 else ("Walk" if speed < 4.2 else "Run")
 		_play(p1, "idle" if speed < 0.12 else ("walk" if speed < 4.2 else "run"))
 	# waves
@@ -1391,6 +1598,18 @@ func _physics_process(delta: float) -> void:
 		if hit_def or w.life <= 0.0 or absf(w.area.position.x) > bound_x + 1.0:
 			w.area.queue_free(); waves.erase(w)
 	_update_cpu(delta)
+	if cpu_vs_cpu:
+		clip_time += delta
+		if clip_time > 2.5 and hud.center.text == "CPU vs CPU": hud.center.text = ""
+		_update_ai(delta, p1, cpu, p1_brain, "p1")
+		if match_over:
+			clip_end_wait += delta
+			if clip_end_wait > 3.0:
+				print("PORT_AI SUMMARY time=%.1f score=%d-%d p1=%s cpu=%s" % [clip_time, p1_rounds, cpu_rounds, str(ai_stats.p1), str(ai_stats.cpu)])
+				get_tree().quit()
+		elif clip_time > 150.0:
+			print("PORT_AI SUMMARY timeout time=%.1f score=%d-%d p1=%s cpu=%s" % [clip_time, p1_rounds, cpu_rounds, str(ai_stats.p1), str(ai_stats.cpu)])
+			get_tree().quit()
 	_update_camera(delta)
 	_update_hud()
 
@@ -1717,12 +1936,62 @@ func _run_tests() -> void:
 	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(3.5, 0, 0)
 	_check("ai ults at full data", _think().state == "ult")
 	cpu.data = 0.0
+	# defense: one pattern read per incoming attack (edge), chance grows
+	cpu_brain = _new_brain()
+	_check("ai defense chance grows", _defense_chance(cpu_brain) == 0.30
+		and _defense_chance({"seen_attacks": 10}) > 0.59)
 	var saw_defense := false
 	for i in 40:
 		p1.state = "Attack"; cpu.lock = 0.0; cpu_timer = 0.0; cpu.root.position = Vector3(1.5, 0, 0)
+		cpu_brain.foe_was_attacking = false; cpu_brain.plan = ""; cpu_brain.timer = 0.0
 		if _think().state in ["block", "dodge"]: saw_defense = true
-	_check("ai blocks/dodges sometimes", saw_defense)
+	_check("ai blocks/dodges sometimes", saw_defense and cpu_brain.seen_attacks == 40)
+	p1.state = "Idle"
+	# special cooldown: banked DATA cannot spam waves
+	p1.data = 90.0; p1.special_cd = 0.0; p1.root.position = Vector3(-3, 0.05, 0); cpu.root.position = Vector3(3, 0, 0)
+	_delta_wave(p1, cpu)
+	var waves_after_first := waves.size()
+	_delta_wave(p1, cpu)
+	_check("special 2s cooldown gate", waves_after_first == 1 and waves.size() == 1 and p1.data == 60.0)
+	for w in waves: w.area.queue_free()
+	waves.clear(); p1.special_cd = 0.0; p1.data = 0.0
+	# whiff punish bypasses decision timer
+	cpu_brain = _new_brain(); cpu_brain.whiff_t = 0.8; cpu_brain.timer = 5.0; cpu_timer = 5.0
+	cpu.lock = 0.0; cpu.data = 0.0; cpu.root.position = Vector3(1.5, 0, 0); p1.root.position = Vector3(0, 0.05, 0)
+	var punish_cmd := _think()
+	_check("ai whiff punish", punish_cmd.state == "punish" and punish_cmd.attack)
+	# jump-in from mid range
+	cpu_brain = _new_brain(); cpu_brain.jump_cd = 0.0; cpu_brain.timer = 0.0; cpu_timer = 0.0
+	cpu.root.position = Vector3(3.2, 0, 0); p1.root.position = Vector3(0, 0.05, 0)
+	var saw_jump := false
+	for i in 40:
+		cpu_brain.timer = 0.0; cpu_timer = 0.0
+		if _think().state == "jump": saw_jump = true
+	_check("ai jumps sometimes", saw_jump)
+	# bait just outside attack range (jump isolated off)
+	cpu_brain = _new_brain(); cpu_brain.jump_cd = 99.0; cpu_brain.bait_cd = 0.0
+	cpu.root.position = Vector3(3.0, 0, 0); p1.root.position = Vector3(0, 0.05, 0)
+	var saw_bait := false
+	for i in 40:
+		cpu_brain.bait_cd = 0.0; cpu_brain.bait_t = 0.0
+		if _think().state == "bait": saw_bait = true
+	_check("ai baits sometimes", saw_bait)
+	# dodge/jump incoming special wave
+	cpu_brain = _new_brain(); cpu.lock = 0.0; cpu.root.position = Vector3(1.5, 0, 0); p1.root.position = Vector3(-3, 0.05, 0)
+	var fake_area := Area3D.new(); fake_area.position = Vector3(0, 1.5, 0); add_child(fake_area)
+	waves.append({"area": fake_area, "dir": 1.0, "atk": p1, "def": cpu, "life": 1.6, "dmg": 8.0, "knock": 3.0, "launch": 0.5})
+	var saw_wave_defense := false
+	for i in 40:
+		waves[0].ai_rolled = false; cpu_brain.plan = ""; cpu_brain.timer = 0.0; cpu_timer = 0.0
+		if _think().state in ["dodge", "jump"]: saw_wave_defense = true
+	_check("ai dodges specials", saw_wave_defense and cpu_brain.seen_specials == 40)
+	fake_area.queue_free(); waves.clear()
+	cpu_brain = _new_brain(); cpu_timer = 0.0
 	_check("story ladder", STORY_LADDER.size() == 5 and STORY_LADDER[0] == "Milky")
+	var menu_bgm := _bgm_stream("menu"); var arena_bgm := _bgm_stream("arena")
+	_check("bgm delta glow + bought grave instrumentals loop", menu_bgm != null and arena_bgm != null
+		and menu_bgm.loop and arena_bgm.loop
+		and menu_bgm.get_length() > 50.0 and arena_bgm.get_length() > 120.0)
 	print("PORT_TEST DONE failures=", test_failures)
 	get_tree().quit(1 if test_failures > 0 else 0)
 
