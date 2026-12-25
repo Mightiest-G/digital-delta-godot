@@ -6,7 +6,7 @@ extends Node3D
 ## 25 roster, 10 arenas, 12 weapons, Story/Versus select, DATA gauge HUD,
 ## Area3D hit/hurt volumes (Unity HitCombat), AI Think (Unity FightMatch),
 ## rounds/timer/block kept from shipped Godot (ahead of Unity).
-## CANDIDATE ONLY — shipped godot-digital-delta-fight untouched.
+## SHIPPED build. Unique animations for all 25 fighters (promoted 2026-12-24).
 const BOUND_X := 8.0
 const WALK_SPEED := 3.0
 const RUN_SPEED := 6.5
@@ -34,16 +34,16 @@ const ARENAS := [
  ["RoarHandDojo","Roar Hand Dojo"],["MaliCavern","Mali Cavern"],
  ["EclipseSky","Eclipse Sky Arena"],["BriefingRoom","HQ Briefing Room"]]
 const WEAPONS := ["EricaSword","JeremyBoombox","ThemaBoard","ThemaYellowBoard",
- "NateGun","SimonStaff","RamonMouse","RamonTablet","LyonSword","PinkChain",
+ "NateGun","RamonMouse","RamonTablet","LyonSword","PinkChain",
  "GordanGloves","MaliceBlade"]
 # Per-arena camera framing (Unity FrameMeshArena/FitArenaScale port):
 # dist_mul, cam_height, look_y, fov, bound_x, arena_center_z. Tall/huge arenas pull back+up.
 const ARENA_CAM := {
  "SuburbanStreet":[1.05,1.7,1.5,62.0,8.5,-2.0],"Classroom2B":[1.15,2.8,1.3,58.0,7.0,-5.0],
  "OakTreePark":[1.08,1.8,1.55,62.0,8.5,-2.0],"DigitalWarehouse":[1.12,1.9,1.6,64.0,8.5,-7.0],
- "BurgerBell":[1.08,1.7,1.5,60.0,8.0,-7.0],"SchoolCourtyard":[1.08,1.75,1.55,62.0,8.5,-3.0],
+ "BurgerBell":[1.12,1.85,1.45,60.0,8.0,-9.0],"SchoolCourtyard":[1.08,1.75,1.55,62.0,8.5,-3.0],
  "RoarHandDojo":[0.92,1.6,1.45,58.0,7.0,-4.0],"MaliCavern":[1.18,2.15,1.45,62.0,8.0,-7.0],
- "EclipseSky":[1.3,2.2,1.65,66.0,9.0,-15.0],"BriefingRoom":[0.9,1.6,1.45,58.0,6.5,-5.0]}
+ "EclipseSky":[1.42,2.45,1.55,66.0,9.0,-19.0],"BriefingRoom":[0.9,1.6,1.45,58.0,6.5,-5.0]}
 # Per-weapon fit: bone, world longest m, rotation deg (bone-local), offset m.
 # Weapon GLBs run long-axis -Z from grip at origin (board centered, yellow
 # board +Y). Unity WeaponMount: hand +Y wrist->fingers, grip 5cm along +Y,
@@ -54,7 +54,6 @@ const WEAPON_FIT := {
  "ThemaBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.25,0.10)],
  "ThemaYellowBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.32,0.10)],
  "NateGun":["RightHand",0.95,Vector3(0,0,0),Vector3(0,0.10,0.06)],
- "SimonStaff":["RightHand",2.15,Vector3(0,0,0),Vector3(0,0.05,0.02)],
  "RamonMouse":["RightHand",0.45,Vector3(90,0,0),Vector3(0,0.08,0.04)],
  "RamonTablet":["LeftHand",0.65,Vector3(0,0,0),Vector3(0,0.08,0.03)],
  "LyonSword":["RightHand",1.65,Vector3(0,90,0),Vector3(0,0.05,0.02)],
@@ -190,6 +189,13 @@ var reel_mode := false
 var test_failures := 0
 var rng := RandomNumberGenerator.new()
 var waves: Array = []
+var paused_game := false
+var two_player := false
+var story_stage := 0
+var prev_keys := {}
+var queued_keys := {}
+var sfx: AudioStreamPlayer
+const STORY_LADDER := ["Milky","Pink","Damon","Nefarious","MaliceKing"]
 var bound_x := BOUND_X
 
 func _ready() -> void:
@@ -204,6 +210,8 @@ func _ready() -> void:
 		if a.begins_with("--arena="): sel_arena = clampi(int(a.trim_prefix("--arena=")), 0, 9)
 		if a == "--story": game_mode = "Story"
 	_build_lights()
+	_build_sfx()
+	for r in ROSTER: ResourceLoader.load_threaded_request(_fighter_path(r[0]))  # warm cache, kills first-load hitch
 	arena_root = Node3D.new(); add_child(arena_root)
 	camera = Camera3D.new(); camera.position = Vector3(0, 1.55, 5.5); camera.near = 2.8  # clip arena foreground (desks/rubble) between camera and fighters
 	add_child(camera)
@@ -472,8 +480,8 @@ func _build_arena(idx: int) -> void:
 	for c in arena_root.get_children(): c.queue_free()
 	# ground collision always (arena GLB is visual; Unity StageDress equivalent)
 	var ground := MeshInstance3D.new(); var gm := BoxMesh.new()
-	gm.size = Vector3(20, 1, 8); gm.material = _mat(Color(0.4, 0.35, 0.3))
-	ground.mesh = gm; ground.position = Vector3(0, -0.52, 0); arena_root.add_child(ground)
+	gm.size = Vector3(20, 0.4, 6); gm.material = _mat(Color(0.16, 0.15, 0.18))
+	ground.mesh = gm; ground.position = Vector3(0, -0.22, -0.6); arena_root.add_child(ground)
 	var body := StaticBody3D.new(); var shape := CollisionShape3D.new(); var bx := BoxShape3D.new()
 	bx.size = Vector3(20, 1, 8); shape.shape = bx; body.add_child(shape)
 	body.position = Vector3(0, -0.5, 0); arena_root.add_child(body)
@@ -539,7 +547,7 @@ func _ground_fighter(f: Dictionary) -> void:
 	if min_y < 1e8:
 		# Signed: most fighters float a touch, MaliceKing's long legs sink
 		# below ground in the retarget and need raising instead.
-		f.idle_drop = clampf(min_y - 0.10, -0.55, 0.55)
+		f.idle_drop = clampf(min_y - 0.10, -0.80, 0.80)
 		print("PORT ground ", f.id, " shared_drop=", snappedf(f.ground_drop, 0.01),
 			" idle_min_y=", snappedf(min_y, 0.01), " idle_drop=", snappedf(f.idle_drop, 0.01))
 
@@ -858,9 +866,23 @@ func _build_hud() -> void:
 	hud.banner_sub.add_theme_constant_override("outline_size", 8)
 	hud.combo = _label(layer, Vector2(1080, 140), 36, "")
 	hud.move = _label(layer, Vector2(30, 146), 26, "")
+	for spec in [["<",30,600,"left"],[" >",110,600,"right"],["J",1030,600,"light"],["K",1110,600,"heavy"],["B",1190,600,"block"]]:
+		var tb := Button.new(); tb.text = spec[0]; tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(64, 56)
+		tb.modulate.a = 0.55; layer.add_child(tb)
+		var act: String = spec[3]
+		tb.button_down.connect(func() -> void: _touch(act, true))
+		tb.button_up.connect(func() -> void: _touch(act, false))
 	hud.help = _label(layer, Vector2(30, 672), 16,
-		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) F9 dummy V arena R restart Esc select")
+		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) P pause F9 dummy V arena R restart Esc select | 2P: arrows + , . / M")
 
+var touch_held := {}
+func _touch(act: String, down: bool) -> void:
+	touch_held[act] = down
+	if down and mode == "fight" and not round_over and p1.lock <= 0.0:
+		if act == "light": _attack(p1, cpu, false)
+		elif act == "heavy": _attack(p1, cpu, true)
+		elif act == "block": p1.state = "BlockHold"; _play(p1, "block")
+	if not down and act == "block" and p1.state == "BlockHold": p1.state = "Idle"
 func _build_select() -> void:
 	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
 	var bg := ColorRect.new(); bg.size = Vector2(1280, 720)
@@ -917,6 +939,12 @@ func _set_game_mode(m: String) -> void:
 		sel_cpu = "Milky"
 	_refresh_select()
 
+func _cycle_pick(is_p1: bool, dir: int) -> void:
+	var ids: Array = ROSTER.map(func(r): return r[0])
+	var cur: String = sel_p1 if is_p1 else sel_cpu
+	var nxt: String = ids[(ids.find(cur) + dir + ids.size()) % ids.size()]
+	if is_p1: _pick_p1(nxt)
+	else: _pick_cpu(nxt)
 func _pick_p1(id: String) -> void:
 	if game_mode == "Story" and not _roster_entry(id)[4]:
 		select_info.text = "Story lead: Erica or Jeremy only"
@@ -942,7 +970,7 @@ func _style_button(b: Button, bg: Color, fg: Color) -> void:
 
 func _refresh_select() -> void:
 	if select_info:
-		select_info.text = "%s:  %s  vs  %s   @  %s" % [game_mode,
+		select_info.text = "%s%s:  %s  vs  %s   @  %s" % [game_mode, " 2P" if two_player else "",
 			_roster_entry(sel_p1)[1], _roster_entry(sel_cpu)[1], ARENAS[sel_arena][1]]
 	# Highlight the current picks so the selection reads at a glance:
 	# P1 green, CPU red, arena gold, mode cyan; everything else dim.
@@ -960,13 +988,14 @@ func _refresh_select() -> void:
 		else: _style_button(sel_mode_btns[m], Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
 
 func _start_fight() -> void:
+	if game_mode == "Story": sel_cpu = STORY_LADDER[story_stage]
 	if not p1.is_empty(): p1.root.queue_free()
 	if not cpu.is_empty(): cpu.root.queue_free()
 	_build_arena(sel_arena)
 	p1 = _make_fighter(sel_p1, Vector3(-2.5, 0.05, 0), true)
 	cpu = _make_fighter(sel_cpu, Vector3(2.5, 0, 0), false)
 	p1.facing = 1.0; cpu.facing = -1.0
-	p1_rounds = 0; cpu_rounds = 0; round_num = 1; match_over = false
+	p1_rounds = 0; cpu_rounds = 0; round_num = 1; match_over = false; cpu_timer = 1.2
 	_reset_round_state()
 	mode = "fight"
 	select_layer.visible = false
@@ -976,7 +1005,7 @@ func _start_fight() -> void:
 	print("PORT fight ", sel_p1, " vs ", sel_cpu, " @ ", ARENAS[sel_arena][0], " ", game_mode)
 
 func _reset_round_state() -> void:
-	p1.hp = 100.0; cpu.hp = 100.0; timer_left = 99.0; round_over = false
+	p1.hp = 100.0; cpu.hp = 100.0; p1.data = 0.0; cpu.data = 0.0; timer_left = 99.0; round_over = false; paused_game = false
 	combo = 0; hud.center.text = ""; hud.combo.text = ""; hud.move.text = ""
 	if hud.has("banner"):
 		hud.banner.text = ""; hud.banner_sub.text = ""; hud.banner_bg.visible = false
@@ -1011,11 +1040,13 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 	if def.state == "Dodge":
 		print("PORT dodged ", def.id); return
 	if blocking:
-		def.hp = maxf(0.0, def.hp - 1.0)
-		_play(def, "block", 0.05)
+		def.hp = maxf(0.0, def.hp - maxf(1.0, dmg * 0.1))
+		def.lock = maxf(def.lock, 0.22 if heavy else 0.14)  # blockstun
+		def.root.position.x = clampf(def.root.position.x + atk.facing * 0.18, -bound_x, bound_x)
+		_play(def, "block", 0.05); _sfx(180.0, 0.07)
 	else:
 		def.hp = maxf(0.0, def.hp - dmg)
-		_play(def, "hurt", 0.05)
+		_play(def, "hurt", 0.05); _sfx(90.0 if heavy else 140.0, 0.09)
 		def.state = "Hurt"; def.lock = 0.55 if heavy else 0.4
 		def.root.position.x = clampf(def.root.position.x + atk.facing * knock * 0.11,
 			-bound_x, bound_x)
@@ -1055,6 +1086,8 @@ func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
 	_play_named(f, clip, 0.07)
 	# lunge + hop (Unity ComboChain lungeSpeed/hop, display scale)
 	var lunge := float(step[4]) * float(step[6]) * 0.55
+	var gap: float = (foe.root.position.x - f.root.position.x) * f.facing
+	if gap > 0.0: lunge = minf(lunge, maxf(0.0, gap - 1.05))
 	f.root.position.x = clampf(f.root.position.x + f.facing * lunge, -bound_x, bound_x)
 	if float(step[7]) > 0.0:
 		f.vy = float(step[7]) * 0.85
@@ -1090,6 +1123,9 @@ func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 func _ult(f: Dictionary, foe: Dictionary) -> void:
 	if f.data < 100.0 or round_over: return
 	f.data = 0.0
+	f.state = "Attack"; f.lock = maxf(f.lock, 0.85); f.last_move = "Chronos Connection"
+	_play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.05)
+	_sfx(520.0, 0.35)
 	hud.center.text = "CHRONOS CONNECTION"
 	print("PORT ult ", f.id)
 	var d := absf(foe.root.position.x - f.root.position.x)
@@ -1099,19 +1135,32 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 		await get_tree().create_timer(1.4).timeout
 		if not round_over: hud.center.text = ""
 
-func _end_round(player_won: bool, reason: String) -> void:
+func _end_round(player_won: bool, reason: String, draw := false) -> void:
 	if round_over: return
 	round_over = true
-	if player_won: p1_rounds += 1
+	_sfx(660.0, 0.3)
+	if draw: pass
+	elif player_won: p1_rounds += 1
 	else: cpu_rounds += 1
 	var winner: String = str(_roster_entry(sel_p1)[1] if player_won else _roster_entry(sel_cpu)[1]).to_upper()
 	hud.center.text = ""
 	hud.banner.text = winner + " WINS!"
 	hud.banner_bg.visible = true
 	print("PORT round_end won=", player_won, " score=", p1_rounds, "-", cpu_rounds)
-	if p1_rounds >= 2 or cpu_rounds >= 2:
+	if draw:
+		hud.banner.text = "DRAW!"
+		hud.banner_sub.text = "%s — tied, round replayed" % reason
+		if not test_mode and not demo_mode:
+			await get_tree().create_timer(2.0).timeout
+			_start_round()
+	elif p1_rounds >= 2 or cpu_rounds >= 2:
 		match_over = true
-		hud.banner_sub.text = "%s — %s wins the match  •  R restart / Esc select" % [reason, winner]
+		var extra := ""
+		if game_mode == "Story" and player_won and story_stage < STORY_LADDER.size() - 1:
+			extra = "  •  Enter next rival: " + STORY_LADDER[story_stage + 1]
+		elif game_mode == "Story" and player_won:
+			extra = "  •  STORY CLEAR!"
+		hud.banner_sub.text = "%s — %s wins the match  •  R restart / Esc select%s" % [reason, winner, extra]
 	else:
 		hud.banner_sub.text = "%s — Round %d  •  %s %d — %d %s" % [reason, round_num,
 			_roster_entry(sel_p1)[1].to_upper(), p1_rounds, cpu_rounds,
@@ -1119,6 +1168,52 @@ func _end_round(player_won: bool, reason: String) -> void:
 		if not test_mode and not demo_mode:
 			await get_tree().create_timer(2.0).timeout
 			_start_round()
+
+# ---------- audio / input helpers ----------
+func _build_sfx() -> void:
+	sfx = AudioStreamPlayer.new(); add_child(sfx)
+func _sfx(freq: float, dur: float) -> void:
+	if not sfx or test_mode: return
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_8_BITS; stream.mix_rate = 22050
+	var frames := int(22050.0 * dur); var data := PackedByteArray(); data.resize(frames)
+	for i in frames:
+		var t := float(i) / 22050.0
+		data[i] = int(128.0 + 90.0 * sin(TAU * freq * t) * (1.0 - float(i) / frames))
+	stream.data = data; sfx.stream = stream; sfx.play()
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		queued_keys[event.physical_keycode] = true
+func _pressed(key: Key) -> bool:  # edge trigger, no hold-repeat
+	if queued_keys.get(key, false):
+		queued_keys[key] = false
+		prev_keys[key] = true
+		return true
+	var now := Input.is_physical_key_pressed(key)
+	var was: bool = prev_keys.get(key, false)
+	prev_keys[key] = now
+	return now and not was
+func _update_p2(delta: float) -> void:
+	# 2P: arrows move, numpad/,.// = light/heavy/special, Down block, Right-Shift run
+	if round_over: return
+	cpu.facing = signf(p1.root.position.x - cpu.root.position.x) if p1.root.position.x != cpu.root.position.x else cpu.facing
+	cpu.root.rotation.y = PI / 2.0 * cpu.facing
+	var mv := 0.0
+	if Input.is_physical_key_pressed(KEY_LEFT): mv -= 1
+	if Input.is_physical_key_pressed(KEY_RIGHT): mv += 1
+	if cpu.lock <= 0.0:
+		if _pressed(KEY_COMMA): _attack(cpu, p1, false)
+		elif _pressed(KEY_PERIOD): _attack(cpu, p1, true)
+		elif _pressed(KEY_SLASH): _delta_wave(cpu, p1)
+		elif _pressed(KEY_M): _ult(cpu, p1)
+		elif Input.is_physical_key_pressed(KEY_DOWN):
+			cpu.state = "BlockHold"; _play(cpu, "block")
+		elif mv != 0.0:
+			cpu.state = "Idle"
+			cpu.root.position.x = clampf(cpu.root.position.x + mv * WALK_SPEED * delta, -bound_x, bound_x)
+			_play(cpu, "walk")
+		else:
+			cpu.state = "Idle"; _play(cpu, "idle")
 
 # ---------- AI (Unity FightMatch.Think port) ----------
 func _think() -> Dictionary:
@@ -1132,6 +1227,11 @@ func _think() -> Dictionary:
 		cmd.run = dist > 3.2
 		cmd.state = "dummy"
 		return cmd
+	if p1.state == "Attack" and dist < 2.6 and cpu.lock <= 0.0 and cpu_timer <= 0.0 and rng.randf() < 0.30:
+		cmd.state = "block" if rng.randf() < 0.65 else "dodge"; return cmd
+	if cpu.data >= 100.0 and dist < 4.2: cmd.state = "ult"; return cmd
+	if cpu.data >= 30.0 and dist > 2.6 and dist < 6.5 and rng.randf() < 0.5:
+		cmd.state = "special"; return cmd
 	var juggle: bool = not p1.root.is_on_floor() and p1.root.position.y > 0.4
 	if juggle and dist < 3.4:
 		cmd.move = signf(d); cmd.run = true; cmd.state = "juggle"
@@ -1156,7 +1256,18 @@ func _update_cpu(delta: float) -> void:
 	cpu.root.rotation.y = PI / 2.0 * cpu.facing
 	var cmd := _think()
 	cpu_state = cmd.state
-	if cmd.attack and cpu.lock <= 0.0:
+	if two_player:
+		_update_p2(delta); return
+	if cmd.state == "block" and cpu.lock <= 0.0:
+		cpu.state = "BlockHold"; cpu.lock = 0.35; cpu_timer = 1.4; _play(cpu, "block")
+	elif cmd.state == "dodge" and cpu.lock <= 0.0:
+		cpu.state = "Dodge"; cpu.lock = 0.55; cpu_timer = 1.4; _play(cpu, "dodge", 0.07)
+		cpu.root.position.x = clampf(cpu.root.position.x - cpu.facing * 1.4, -bound_x, bound_x)
+	elif cmd.state == "ult" and cpu.lock <= 0.0:
+		_ult(cpu, p1); cpu_timer = 1.2
+	elif cmd.state == "special" and cpu.lock <= 0.0:
+		_delta_wave(cpu, p1); cpu_timer = rng.randf_range(1.0, 1.6)
+	elif cmd.attack and cpu.lock <= 0.0:
 		cpu_timer = rng.randf_range(0.9, 1.7)
 		if cpu.id == "Milky" and rng.randf() < 0.2:
 			_play(cpu, "heavy", 0.07); cpu.lock = 1.0  # ChestBeat taunt, no damage
@@ -1168,15 +1279,23 @@ func _update_cpu(delta: float) -> void:
 		cpu.root.position.x = clampf(cpu.root.position.x + cmd.move * spd * delta, -bound_x, bound_x)
 		_play(cpu, "run" if cmd.run else "walk")
 	elif cpu.lock <= 0.0:
+		if cpu.state in ["BlockHold", "Dodge"]: cpu.state = "Idle"
 		_play(cpu, "idle")
 
 # ---------- main loop ----------
 func _physics_process(delta: float) -> void:
 	if mode != "fight" or p1.is_empty():
 		if mode == "select" and not test_mode:
-			if Input.is_physical_key_pressed(KEY_1): _set_game_mode("Story")
-			if Input.is_physical_key_pressed(KEY_2): _set_game_mode("Versus")
-			if Input.is_physical_key_pressed(KEY_ENTER): _start_fight()
+			if _pressed(KEY_1): _set_game_mode("Story")
+			if _pressed(KEY_2): _set_game_mode("Versus")
+			if _pressed(KEY_3): two_player = not two_player; _refresh_select()
+			if _pressed(KEY_Q): _cycle_pick(true, -1)
+			if _pressed(KEY_E): _cycle_pick(true, 1)
+			if _pressed(KEY_Z): _cycle_pick(false, -1)
+			if _pressed(KEY_X): _cycle_pick(false, 1)
+			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _refresh_select()
+			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _refresh_select()
+			if _pressed(KEY_ENTER): _start_fight()
 		return
 	p1.lock = maxf(0.0, p1.lock - delta)
 	p1.chain_timer = maxf(0.0, p1.chain_timer - delta)
@@ -1192,38 +1311,56 @@ func _physics_process(delta: float) -> void:
 		timer_left -= delta
 		if timer_left <= 0.0:
 			timer_left = 0.0
-			_end_round(p1.hp >= cpu.hp, "TIME")
+			_end_round(p1.hp > cpu.hp, "TIME", is_equal_approx(p1.hp, cpu.hp))
 	var move := 0.0
-	if not test_mode and not demo_mode and not round_over:
-		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): move -= 1
-		if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): move += 1
-		if Input.is_physical_key_pressed(KEY_R):
+	if not test_mode and not demo_mode:
+		# match-end / pause keys work even when round_over (playtest major bug)
+		if _pressed(KEY_R):
 			p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false; _start_round()
-		if Input.is_physical_key_pressed(KEY_ESCAPE):
-			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select()
-		if Input.is_physical_key_pressed(KEY_F9) and p1.lock <= 0.0:
-			training_dummy = not training_dummy; p1.lock = 0.4
+		if _pressed(KEY_ESCAPE):
+			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select(); return
+		if _pressed(KEY_P):
+			paused_game = not paused_game
+			hud.center.text = "PAUSED — P resume" if paused_game else ""
+		if paused_game: return
+		if match_over and _pressed(KEY_ENTER) and game_mode == "Story" \
+				and p1_rounds >= 2 and story_stage < STORY_LADDER.size() - 1:
+			story_stage += 1; _start_fight(); return
+	if not test_mode and not demo_mode and not round_over:
+		if Input.is_physical_key_pressed(KEY_A) or touch_held.get("left", false): move -= 1
+		if Input.is_physical_key_pressed(KEY_D) or touch_held.get("right", false): move += 1
+		if not two_player:
+			if Input.is_physical_key_pressed(KEY_LEFT): move -= 1
+			if Input.is_physical_key_pressed(KEY_RIGHT): move += 1
+		# gamepad: dpad/stick move, X light Y heavy B dodge A jump LB block RB special
+		var joy_x := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
+		if absf(joy_x) > 0.35: move = signf(joy_x)
+		if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_LEFT): move = -1
+		if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_RIGHT): move = 1
+		if _pressed(KEY_F9):
+			training_dummy = not training_dummy
 			print("PORT training dummy ", training_dummy)
-		if Input.is_physical_key_pressed(KEY_V) and p1.lock <= 0.0:
-			_build_arena((sel_arena + 1) % ARENAS.size()); p1.lock = 0.4
+		if _pressed(KEY_V):
+			_build_arena((sel_arena + 1) % ARENAS.size())
 		if p1.lock <= 0.0:
-			if Input.is_physical_key_pressed(KEY_J): _attack(p1, cpu, false)
-			elif Input.is_physical_key_pressed(KEY_K): _attack(p1, cpu, true)
-			elif Input.is_physical_key_pressed(KEY_L): _delta_wave(p1, cpu)
-			elif Input.is_physical_key_pressed(KEY_U): _ult(p1, cpu)
-			elif Input.is_physical_key_pressed(KEY_C):
+			if _pressed(KEY_J) or Input.is_joy_button_pressed(0, JOY_BUTTON_X): _attack(p1, cpu, false)
+			elif _pressed(KEY_K) or Input.is_joy_button_pressed(0, JOY_BUTTON_Y): _attack(p1, cpu, true)
+			elif _pressed(KEY_L) or Input.is_joy_button_pressed(0, JOY_BUTTON_RIGHT_SHOULDER): _delta_wave(p1, cpu)
+			elif _pressed(KEY_U): _ult(p1, cpu)
+			elif _pressed(KEY_C) or Input.is_joy_button_pressed(0, JOY_BUTTON_B):
 				p1.state = "Dodge"; p1.lock = 0.55
 				_play(p1, "dodge", 0.07)
 				p1.root.velocity.x = -p1.facing * 6.0
-			elif Input.is_physical_key_pressed(KEY_B):
+			elif Input.is_physical_key_pressed(KEY_B) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER):
 				p1.state = "BlockHold"; _play(p1, "block")
 	if p1.state == "BlockHold" and not Input.is_physical_key_pressed(KEY_B) \
+			and not Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER) \
 			and not test_mode and not demo_mode:
 		p1.state = "Idle"
 	if not p1.root.is_on_floor():
 		p1.root.velocity.y -= 20.0 * delta
 	elif not test_mode and not demo_mode and not round_over \
-			and Input.is_physical_key_pressed(KEY_SPACE) and p1.lock <= 0.0:
+			and (Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)) and p1.lock <= 0.0:
 		p1.root.velocity.y = 6.8
 		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07)
 	var running := Input.is_physical_key_pressed(KEY_SHIFT)
@@ -1296,7 +1433,7 @@ func _run_tests() -> void:
 	await get_tree().create_timer(0.4).timeout
 	_check("roster 25", ROSTER.size() == 25)
 	_check("arenas 10", ARENAS.size() == 10)
-	_check("weapons 12", WEAPONS.size() == 12)
+	_check("weapons 11 (Simon fist, no staff)", WEAPONS.size() == 11)
 	# every roster asset exists + loads (sequential, freed)
 	var loaded := 0
 	for r in ROSTER:
@@ -1315,7 +1452,7 @@ func _run_tests() -> void:
 		var path := "res://assets/port/weapons/%s.glb" % w
 		if ResourceLoader.exists(path) and load(path) != null: weapons_loaded += 1
 		else: print("PORT_TEST missing weapon ", w)
-	_check("all 12 weapon GLBs load", weapons_loaded == 12)
+	_check("all 11 weapon GLBs load", weapons_loaded == 11)
 	# select logic
 	_set_game_mode("Story")
 	_check("story cpu milky", sel_cpu == "Milky")
@@ -1503,7 +1640,7 @@ func _run_tests() -> void:
 	_check("gordan gloves mounted", cpu.weapon != null)
 	# arena camera framing: Eclipse pulls back, Briefing tightens
 	_build_arena(8)
-	_check("eclipse cam bound/fov", bound_x == 9.0 and camera.fov == 66.0)
+	_check("eclipse cam bound/fov", bound_x == 9.0 and camera.fov == 66.0 and ARENA_CAM.EclipseSky[5] == -19.0)
 	for i in 30: _update_camera(0.05)
 	await _save_shot("res://screenshot-phase2-eclipse.png")
 	_build_arena(9)
@@ -1557,6 +1694,35 @@ func _run_tests() -> void:
 	if img and img.get_width() > 0:
 		img.save_png("res://screenshot-port.png")
 		print("PORT_TEST screenshot ", img.get_width(), "x", img.get_height())
+	# --- playtest bug fixes ---
+	sel_p1 = "Thema"; sel_cpu = "Nate"; sel_arena = 4; _start_fight()
+	await get_tree().create_timer(0.3).timeout
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(1.2, 0, 0)
+	p1.facing = 1.0; p1.lock = 0.0; p1.chain = 1; p1.chain_timer = 1.0
+	_attack(p1, cpu, false)  # Grind Dash point-blank must not overshoot
+	_check("grind dash no overshoot", p1.root.position.x < cpu.root.position.x)
+	p1.data = 100.0; cpu.hp = 100.0; p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(1.2, 0, 0)
+	_ult(p1, cpu)
+	_check("ult plays animation", p1.anim.current_animation != "" and p1.lock > 0.0 and cpu.hp == 80.0)
+	cpu.state = "BlockHold"; cpu.hp = 100.0
+	_apply_hit(p1, cpu, 20.0, true)
+	_check("ult chip scaled + blockstun", cpu.hp == 98.0 and cpu.lock > 0.0)
+	cpu.state = "Idle"; p1.data = 50.0; cpu.data = 50.0; _reset_round_state()
+	_check("data resets per round", p1.data == 0.0 and cpu.data == 0.0)
+	p1_rounds = 1; cpu_rounds = 1; round_over = false; match_over = false
+	_end_round(true, "TIME", true)
+	_check("timer tie draw no point", p1_rounds == 1 and cpu_rounds == 1 and hud.banner.text == "DRAW!")
+	round_over = false; match_over = false; _reset_round_state()
+	p1.state = "Attack"; cpu.lock = 0.0; cpu.data = 100.0
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(3.5, 0, 0)
+	_check("ai ults at full data", _think().state == "ult")
+	cpu.data = 0.0
+	var saw_defense := false
+	for i in 40:
+		p1.state = "Attack"; cpu.lock = 0.0; cpu_timer = 0.0; cpu.root.position = Vector3(1.5, 0, 0)
+		if _think().state in ["block", "dodge"]: saw_defense = true
+	_check("ai blocks/dodges sometimes", saw_defense)
+	_check("story ladder", STORY_LADDER.size() == 5 and STORY_LADDER[0] == "Milky")
 	print("PORT_TEST DONE failures=", test_failures)
 	get_tree().quit(1 if test_failures > 0 else 0)
 

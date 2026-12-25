@@ -5,30 +5,26 @@ Promoted 2026-12-23 at Gabriel's word from `godot-port/candidate`
 backed up as `godot-digital-delta-fight-prePortPromote-20261223-1144`
 (+ matching .zip). Not published.
 
-Contents: 25-fighter roster, 10 arenas, 12 weapons, Story (Erica/Jeremy
-vs Milky) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
+Contents: 25-fighter roster, 10 arenas, 11 weapons (Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
 Delta Wave special (30 DATA), Chronos ult (100 DATA), Unity Think AI
 (approach/strafe/juggle, F9 dummy toggle), rounds/timer.
-Erica = v12 file of record (29 animations, sha256 3ecfc775...);
-Gina final candidate (96 bones, 18 animations incl. 6 Meshy
-video-to-motion moves); Milky monster v2 (27 bones, 6 animations).
-Jeremy/Gina/Thema/Nate carry dedicated Meshy video-to-motion move sets
-(24 clips + 4 fix clips); other Unity fighters share the EricaAnims
-16-clip bank with per-family move chains. Thema board tracks her feet
+All 25 fighters carry unique Meshy animation sets (556 animations total,
+promoted 2026-12-24): Erica 30, Gina 19, Milky 13, heroes/villains/
+squad/family/variants unique idles, chains and reactions. Thema board tracks her feet
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --path . -- --test   (69 PASS / 0 FAIL)
-Controls: 1 Story / 2 Versus, Enter start, A/D or arrows move,
-Shift run, Space hop, J light chain, K heavy, L Delta Wave,
-U ult, C dodge, B block hold, V cycle arena, F9 AI dummy,
-R restart, Esc back.
+Test: godot --path . -- --test   (see test-log; 75+ PASS / 0 FAIL)
+Controls: 1 Story / 2 Versus / 3 toggle 2P, Q/E cycle P1, Z/X cycle CPU,
+[ ] arena, Enter start/next rival, A/D move, Shift run, Space hop,
+J light chain, K heavy, L Delta Wave, U ult, C dodge, B block hold,
+P pause, V cycle arena, F9 AI dummy, R restart, Esc back (works after match).
+Gamepad + touch buttons supported. 2P: arrows move, , light . heavy / special M ult, Down block.
 
-Known limits: shared-bank fighters read samey; Unity-cast fingers are
-fused paddles (no finger wrap on weapons); Gina ponytail/jiggle/face
-unanimated; root travel baked in Meshy clips (XZ stripped at runtime,
-some foot slide); no audio, no flight, Story is one matchup not
-chapters; no export templates (.exe/.apk) in this env.
+Known limits: Unity-cast fingers are fused paddles (no finger wrap on
+weapons); Gina ponytail/jiggle/face unanimated; root travel baked in
+Meshy clips (XZ stripped at runtime, some foot slide); procedural SFX
+only (no music/voices); no export templates (.exe/.apk) in this env.
 
 ## Assets (not in GitHub repo)
 Code-only repo: download `assets/` per ASSETS.md (Cloudflare R2
