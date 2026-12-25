@@ -20,7 +20,7 @@ const ROSTER := [
  ["Ramon","Ramon",1.78,"RamonTablet",false],["Lyon","Lyon",1.80,"LyonSword",false],
  ["Pink","Pink",1.68,"PinkChain",false],["Damon","Damon",1.82,"",false],
  ["Mobius","Mobius",1.85,"",false],["Nefarious","Nefarious",1.83,"",false],
- ["Simon","Simon",1.76,"SimonStaff",false],["Gordan","Gordan",1.84,"GordanGloves",false],
+ ["Simon","Simon",1.76,"",false],["Gordan","Gordan",1.84,"GordanGloves",false],
  ["Eric","Eric",1.70,"",false],["Monica","Monica",1.70,"",false],
  ["Natrena","Natrena",1.72,"",false],["Oscur","Oscur",1.60,"",false],
  ["Chronos","Chronos",1.88,"",false],["MaliceKing","Malice King",1.90,"MaliceBlade",false],
@@ -75,7 +75,49 @@ const CHAINS := {
   ["Shield Spin",7.2,4.2,1.6,2.8,0.90,0.56,0],["Comet Slam",12.4,5.6,8.2,2.2,0.72,0.62,7.4]],
  "Nate":[["Knuckle Cock",2.2,1.8,0.2,0.8,0.28,0.28,0],["Jab",3.8,2.6,0.4,2.8,0.30,0.26,0],
   ["Cross",5.4,3.8,0.8,3.6,0.32,0.30,0],["Blaster Shot",7.0,5.2,1.1,0.6,1.35,0.38,0],
-  ["Spike Guard",2.6,3.6,0.4,1.4,0.42,0.40,0],["Magma Upper",11.8,3.4,8.4,2.4,0.48,0.50,3.6]]}
+  ["Spike Guard",2.6,3.6,0.4,1.4,0.42,0.40,0],["Magma Upper",11.8,3.4,8.4,2.4,0.48,0.50,3.6]],
+ "Pink":[["Dart Flick",2.8,2.2,0.3,1.6,0.42,0.40,0],["Chain Lash",4.6,3.4,0.6,2.4,0.55,0.50,0],
+  ["Chain Guard",4.8,3.6,0.3,0.6,0.55,0.50,0],["Rising Lash",6.8,3.4,3.4,1.8,0.48,0.55,3.0],
+  ["Sweeping Chain",7.6,4.8,1.2,2.0,0.60,0.60,0],["Pink Barrage",11.0,5.4,2.6,2.6,0.55,0.70,0]],
+ "MaliceKing":[["Dark Draw",3.2,2.4,0.4,2.0,0.42,0.45,0],["Horizontal Rend",5.0,3.6,0.8,2.4,0.50,0.50,0],
+  ["Vertical Rend",6.8,4.2,1.2,1.8,0.48,0.55,0],["Thrust of Malice",7.4,3.8,1.0,3.6,0.40,0.50,0],
+  ["Rising Blade",8.8,3.6,4.2,2.0,0.48,0.55,3.0],["King's Execution",12.0,6.0,2.8,2.2,0.60,0.70,0]],
+ "Nefarious":[["Dark Flick",2.8,2.2,0.3,1.4,0.38,0.40,0],["Void Line",4.6,3.4,0.6,2.2,0.45,0.45,0],
+  ["Shadow Shield",4.8,3.6,0.3,0.6,0.55,0.50,0],["Void Upper",6.8,3.4,3.4,1.8,0.45,0.52,3.0],
+  ["Grasping Claw",7.6,4.4,1.2,2.4,0.52,0.55,0],["Nefarious Howl",11.4,5.8,2.4,1.6,0.70,0.68,0]],
+ "Chronos":[["Servo Jab",3.0,2.4,0.4,2.4,0.38,0.42,0],["Piston Cross",5.0,3.6,0.8,3.0,0.40,0.45,0],
+  ["Static Shield",4.8,3.6,0.3,0.6,0.55,0.50,0],["Uppercut Protocol",7.2,3.6,4.0,1.8,0.45,0.55,3.2],
+  ["Sweep Protocol",6.4,4.6,1.2,2.2,0.55,0.55,0],["Time Stop Slam",12.4,6.2,3.0,1.8,0.75,0.70,0]],
+ "Oscur":[["Skitter Jab",2.8,2.2,0.3,2.8,0.36,0.40,0],["Web Flick",4.8,3.6,0.6,3.2,0.45,0.48,0],
+  ["Crouch Guard",4.6,3.4,0.3,0.8,0.55,0.50,0],["Pounce",7.6,4.2,2.6,4.6,0.50,0.55,3.4],
+  ["Leg Sweep",7.2,4.8,1.4,2.4,0.60,0.58,0],["Venom Drop",11.6,5.8,3.0,2.0,0.68,0.68,0]],
+ "Mobius":[["Loop Flick",2.8,2.2,0.3,1.6,0.38,0.42,0],["Ribbon Line",4.8,3.6,0.6,2.6,0.45,0.48,0],
+  ["Loop Shield",4.8,3.6,0.3,0.6,0.55,0.50,0],["Spiral Upper",7.0,3.6,3.8,1.8,0.45,0.55,3.2],
+  ["Orbit Sweep",7.4,4.8,1.2,2.4,0.58,0.58,0],["Mobius Bloom",11.8,5.8,2.6,1.8,0.68,0.68,0]],
+ "Damon":[["Gaze Jab",2.8,3.6,0.4,2.0,0.45,0.5,0],["Stone Palm",4.6,3.6,0.4,2.0,0.45,0.5,0],
+  ["Petrify Guard",4.8,3.6,0.4,2.0,0.45,0.5,0],["Stone Upper",7.0,3.6,0.4,2.0,0.45,0.5,0],
+  ["Ground Crack Stomp",7.4,3.6,3.0,2.0,0.45,0.5,3.0],["Basilisk Stare",11.6,3.6,0.4,2.0,0.45,0.5,0]],
+ "Lyon":[["Frost Draw",3.0,3.6,0.4,2.0,0.45,0.5,0],["Gale Slash",5.0,3.6,0.4,2.0,0.45,0.5,0],
+  ["Ice Guard",4.6,3.6,0.4,2.0,0.45,0.5,0],["Rising Gale",7.2,3.6,0.4,2.0,0.45,0.5,0],
+  ["Cyclone Sweep",7.0,3.6,3.0,2.0,0.45,0.5,3.0],["Absolute Zero Thrust",11.8,3.6,0.4,2.0,0.45,0.5,0]],
+ "Ramon":[["Mouse Click Jab",2.6,3.6,0.4,2.0,0.45,0.5,0],["Cable Whip",4.4,3.6,0.4,2.0,0.45,0.5,0],
+  ["Tablet Shield",4.8,3.6,0.4,2.0,0.45,0.5,0],["Overclock Upper",6.8,3.6,0.4,2.0,0.45,0.5,0],
+  ["Cursor Sweep",7.0,3.6,3.0,2.0,0.45,0.5,3.0],["System Crash",11.2,3.6,0.4,2.0,0.45,0.5,0]],
+ "Gordan":[["Glove Jab",3.2,3.6,0.4,2.0,0.45,0.5,0],["Cross",5.2,3.6,0.4,2.0,0.45,0.5,0],
+  ["Clinch Guard",4.6,3.6,0.4,2.0,0.45,0.5,0],["Hook",7.4,3.6,0.4,2.0,0.45,0.5,0],
+  ["Body Blow",7.2,3.6,3.0,2.0,0.45,0.5,3.0],["Knockout Upper",12.0,3.6,0.4,2.0,0.45,0.5,0]],
+ "Eric":[["Brother Jab",3.0,3.6,0.4,2.0,0.45,0.5,0],["Shoulder Tackle",5.4,3.6,0.4,2.0,0.45,0.5,0],
+  ["Bear Guard",4.8,3.6,0.4,2.0,0.45,0.5,0],["Wild Hook",7.2,3.6,0.4,2.0,0.45,0.5,0],
+  ["Dinner Table Slam",7.6,3.6,3.0,2.0,0.45,0.5,3.0],["Big Brother Finish",11.8,3.6,0.4,2.0,0.45,0.5,0]],
+ "Monica":[["Scold Jab",2.8,3.6,0.4,2.0,0.45,0.5,0],["Purse Swing",4.8,3.6,0.4,2.0,0.45,0.5,0],
+  ["Mom Guard",4.8,3.6,0.4,2.0,0.45,0.5,0],["Uppercut",7.0,3.6,0.4,2.0,0.45,0.5,0],
+  ["Sweep",7.2,3.6,3.0,2.0,0.45,0.5,3.0],["Because I Said So Slam",11.6,3.6,0.4,2.0,0.45,0.5,0]],
+ "Natrena":[["Spark Jab",2.8,3.6,0.4,2.0,0.45,0.5,0],["Gadget Sweep",4.8,3.6,0.4,2.0,0.45,0.5,0],
+  ["Energy Guard",4.8,3.6,0.4,2.0,0.45,0.5,0],["Rising Spark",7.2,3.6,0.4,2.0,0.45,0.5,0],
+  ["Spin Kick",7.4,3.6,3.0,2.0,0.45,0.5,3.0],["Overcharge Burst",11.8,3.6,0.4,2.0,0.45,0.5,0]],
+ "Simon":[["Knuckle Punch",3.4,2.6,0.4,2.4,0.40,0.42,0],["Overhead Hammer",5.2,3.6,0.8,1.6,0.45,0.50,0],
+  ["Sweep Low",6.4,4.8,1.2,2.2,0.55,0.55,0],["Chest Beat",4.8,3.4,0.3,0.6,0.70,0.65,0],
+  ["Vault Roll",7.8,4.4,2.2,4.0,0.55,0.60,3.0],["Ground Slam",12.0,6.0,3.0,1.8,0.75,0.70,0]]}
 # FighterMoves families: 3 light chain + heavy + special (Unity verbatim).
 const FAMILY_MOVES := {
  "brawler":[["Brawl Jab",2.8,2.2,0.3,2.0,0.34,0.40,0],["Brawl Hook",4.6,3.4,0.6,2.8,0.34,0.42,0],
@@ -210,12 +252,52 @@ func _fighter_scale(id: String) -> float:
 
 func _anim_map(id: String) -> Dictionary:
 	match id:
-		"Erica": return {"idle":"Block","walk":"Walking","run":"Running","light":"Katana_Combo",
+		"Erica": return {"idle":"Idle","walk":"Walking","run":"Running","light":"Katana_Combo",
 			"heavy":"Karen_Combo","hurt":"Hurt_Pierce","block":"Block","dodge":"Dodge_Slash","jump":"Jump","ko":"Hurt_Slam"}
 		"Gina": return {"idle":"Idle","walk":"Walk","run":"Run","light":"PunchCombo",
-			"heavy":"RoundhouseKick","hurt":"Hurt","block":"Block","dodge":"Dodge","jump":"Jump","ko":"Hurt"}
+			"heavy":"RoundhouseKick","hurt":"Hurt","block":"Block","dodge":"Dodge","jump":"Jump","ko":"KO"}
+		"Jeremy","Thema","Nate": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"Hit1",
+			"heavy":"Hit5","hurt":"Hurt","block":"Block","dodge":"Dodge","jump":"Jump","ko":"KO"}
+		"Pink": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"DartFlick",
+			"heavy":"SweepingChain","hurt":"Hurt","block":"Block","dodge":"Dodge","jump":"Jump","ko":"KO"}
+		"Simon": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"KnucklePunch",
+			"heavy":"GroundSlam","hurt":"Hurt","block":"Block","dodge":"Dodge","jump":"Jump","ko":"KO"}
+		"MaliceKing": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"DarkDraw",
+			"heavy":"KingsExecution","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Nefarious": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"DarkFlick",
+			"heavy":"NefariousHowl","hurt":"HitStun","block":"ShadowShield","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Chronos": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"ServoJab",
+			"heavy":"TimeStopSlam","hurt":"HitStun","block":"StaticShield","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Oscur": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"SkitterJab",
+			"heavy":"VenomDrop","hurt":"HitStun","block":"CrouchGuard","dodge":"StrafeRight","jump":"Pounce","ko":"Knockdown"}
+		"Mobius": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"LoopFlick",
+			"heavy":"MobiusBloom","hurt":"HitStun","block":"LoopShield","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Damon": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"GazeJab",
+			"heavy":"BasiliskStare","hurt":"HitStun","block":"PetrifyGuard","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Lyon": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"FrostDraw",
+			"heavy":"AbsoluteZeroThrust","hurt":"HitStun","block":"IceGuard","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Ramon": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"MouseClickJab",
+			"heavy":"SystemCrash","hurt":"HitStun","block":"TabletShield","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Gordan": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"GloveJab",
+			"heavy":"KnockoutUpper","hurt":"HitStun","block":"ClinchGuard","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Eric": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"BrotherJab",
+			"heavy":"BigBrotherFinish","hurt":"HitStun","block":"BearGuard","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Monica": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"ScoldJab",
+			"heavy":"BecauseISaidSoSlam","hurt":"HitStun","block":"MomGuard","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"Natrena": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"SparkJab",
+			"heavy":"OverchargeBurst","hurt":"HitStun","block":"EnergyGuard","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"EricaCombat": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"CombatDraw",
+			"heavy":"DeltaExecution","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"GinaPurple": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"PurplePalm",
+			"heavy":"VioletFinish","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"JeremyData": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"DataClick",
+			"heavy":"BlueScreenHowl","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"NateBase": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"BaseJab",
+			"heavy":"EruptionUpper","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
+		"ThemaBase": return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"BaseDraw",
+			"heavy":"FoundationSlam","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
 		"Milky": return {"idle":"Idle","walk":"KnuckleWalk","run":"KnuckleRun","light":"Attack",
-			"heavy":"ChestBeat","hurt":"Hurt","block":"Idle","dodge":"Idle","jump":"Attack","ko":"Hurt"}
+			"heavy":"OverheadSlam","hurt":"Hurt","block":"Block","dodge":"Dodge","jump":"Jump","ko":"KO"}
 		_: return {"idle":"Idle","walk":"Walk","run":"RunForward","light":"Hit1",
 			"heavy":"Hit5","hurt":"HitStun","block":"Idle","dodge":"StrafeRight","jump":"Launch","ko":"Knockdown"}
 
@@ -223,7 +305,7 @@ func _family(id: String) -> String:
 	# Unity FighterMoves.Family verbatim.
 	if id.begins_with("Thema"): return "skater"
 	if id.begins_with("Nate"): return "fists"
-	if id.begins_with("Jeremy") or id in ["Simon","Chronos","Oscur","Nefarious","Mobius"]:
+	if id.begins_with("Jeremy") or id in ["Chronos","Oscur","Nefarious","Mobius"]:
 		return "caster"
 	if id.begins_with("Gina") or id in ["Lyon","MaliceKing","Pink"]: return "blade"
 	if id in ["Ramon","Monica","Natrena"]: return "gadget"
@@ -254,9 +336,16 @@ func _clip_for(f: Dictionary, step_idx: int, step: Array) -> String:
 	# Meshy video-to-motion clips for Jeremy/Gina/Thema/Nate chains;
 	# other Unity cast uses shared bank Hit1-5 / Launch (hop).
 	match f.id:
-		"Erica","EricaCombat":
-			if f.id == "Erica": return "Katana_Combo" if step_idx < 2 else "Karen_Combo"
-			return "Hit%d" % mini(step_idx + 1, 5)
+		"Erica":
+			return "Katana_Combo" if step_idx < 2 else "Karen_Combo"
+		"EricaCombat":
+			return ["CombatDraw","DoubleSlash","DeltaExecution"][mini(step_idx,2)]
+		"JeremyData":
+			return ["DataClick","BufferOverflow","BlueScreenHowl"][mini(step_idx,2)]
+		"NateBase":
+			return ["BaseJab","MagmaRush","EruptionUpper"][mini(step_idx,2)]
+		"ThemaBase":
+			return ["BaseDraw","YellowGrind","FoundationSlam"][mini(step_idx,2)]
 		"Jeremy":
 			return ["VolumeClick","ShortSonicJab","BarrierRaise","BassUpper","StereoSweep","VoidHowl"][mini(step_idx,5)]
 		"Gina":
@@ -265,10 +354,38 @@ func _clip_for(f: Dictionary, step_idx: int, step: Array) -> String:
 			return ["BoardDraw","GrindDash","KickflipStrike","RailUpper","ShieldSpin","CometSlam"][mini(step_idx,5)]
 		"Nate":
 			return ["KnuckleCock","Jab","Cross","BlasterShot","SpikeGuard","MagmaUpper"][mini(step_idx,5)]
+		"Pink":
+			return ["DartFlick","ChainLash","ChainGuard","RisingLash","SweepingChain","PinkBarrage"][mini(step_idx,5)]
+		"Simon":
+			return ["KnucklePunch","OverheadHammer","SweepLow","ChestBeat","VaultRoll","GroundSlam"][mini(step_idx,5)]
+		"MaliceKing":
+			return ["DarkDraw","HorizontalRend","VerticalRend","ThrustOfMalice","RisingBlade","KingsExecution"][mini(step_idx,5)]
+		"Nefarious":
+			return ["DarkFlick","VoidLine","ShadowShield","VoidUpper","GraspingClaw","NefariousHowl"][mini(step_idx,5)]
+		"Chronos":
+			return ["ServoJab","PistonCross","StaticShield","UppercutProtocol","SweepProtocol","TimeStopSlam"][mini(step_idx,5)]
+		"Oscur":
+			return ["SkitterJab","WebFlick","CrouchGuard","Pounce","LegSweep","VenomDrop"][mini(step_idx,5)]
+		"Mobius":
+			return ["LoopFlick","RibbonLine","LoopShield","SpiralUpper","OrbitSweep","MobiusBloom"][mini(step_idx,5)]
+		"Damon":
+			return ["GazeJab", "StonePalm", "PetrifyGuard", "StoneUpper", "GroundCrackStomp", "BasiliskStare"][mini(step_idx,5)]
+		"Lyon":
+			return ["FrostDraw", "GaleSlash", "IceGuard", "RisingGale", "CycloneSweep", "AbsoluteZeroThrust"][mini(step_idx,5)]
+		"Ramon":
+			return ["MouseClickJab", "CableWhip", "TabletShield", "OverclockUpper", "CursorSweep", "SystemCrash"][mini(step_idx,5)]
+		"Gordan":
+			return ["GloveJab", "Cross", "ClinchGuard", "Hook", "BodyBlow", "KnockoutUpper"][mini(step_idx,5)]
+		"Eric":
+			return ["BrotherJab", "ShoulderTackle", "BearGuard", "WildHook", "DinnerTableSlam", "BigBrotherFinish"][mini(step_idx,5)]
+		"Monica":
+			return ["ScoldJab", "PurseSwing", "MomGuard", "Uppercut", "Sweep", "BecauseISaidSoSlam"][mini(step_idx,5)]
+		"Natrena":
+			return ["SparkJab", "GadgetSweep", "EnergyGuard", "RisingSpark", "SpinKick", "OverchargeBurst"][mini(step_idx,5)]
 		"GinaPurple":
-			return "Hit%d" % mini(step_idx + 1, 5)
+			return ["PurplePalm","SpinningChop","VioletFinish"][mini(step_idx,2)]
 		"Milky":
-			return "Attack"
+			return ["Attack","OverheadSlam","SweepingClaw","LeapingBite","ChestBeat","OverheadSlam"][mini(step_idx,5)]
 		_:
 			if float(step[7]) > 0.0: return "Launch"
 			return "Hit%d" % mini(step_idx + 1, 5)
@@ -628,6 +745,28 @@ func _process(delta: float) -> void:
 		_update_board(p1, delta)
 		_update_board(cpu, delta)
 
+const PINK_DROP := {"Walk":0.235,"RunForward":0.116,"Jump":0.235,"Block":0.244,"Dodge":0.249,
+	"Hurt":0.132,"KO":0.20,"DartFlick":0.0,"ChainLash":0.197,"ChainGuard":0.192,
+	"RisingLash":0.294,"SweepingChain":0.303,"PinkBarrage":0.156}
+const SIMON_DROP := {"Walk": 0.278, "RunForward": 0.264, "Jump": 0.397, "Block": 0.327, "Dodge": 0.341, "Hurt": 0.361, "KO": 0.1, "KnucklePunch": 0.341, "OverheadHammer": 0.309, "SweepLow": 0.224, "ChestBeat": 0.37, "VaultRoll": 0.1, "GroundSlam": 0.314}
+const HERO_DROP := {
+ "Jeremy":{"Walk":0.13,"RunForward":0.14,"Jump":0.14,"Block":0.13,"Dodge":0.12,"Hurt":0.16,"KO":0.05},
+ "Thema":{"Walk":0.16,"RunForward":0.16,"Jump":0.17,"Block":0.19,"Dodge":0.13,"Hurt":0.12,"KO":0.0},
+ "Nate":{"Walk":0.22,"RunForward":0.20,"Jump":0.26,"Block":0.24,"Dodge":0.18,"Hurt":0.17,"KO":0.05},
+ "Gina":{"KO":0.13},
+ "Milky":{"Jump":0.0,"Dodge":0.11,"Block":0.06,"KO":0.0,"OverheadSlam":0.04,"SweepingClaw":0.05,"LeapingBite":0.05}}
+const VILLAIN_DROP := {
+ "MaliceKing":{"DarkDraw":0.12,"HorizontalRend":0.15,"VerticalRend":0.18,"ThrustOfMalice":0.24,"RisingBlade":0.11,"KingsExecution":0.01},
+ "Nefarious":{"DarkFlick":0.14,"VoidLine":0.14,"ShadowShield":0.14,"VoidUpper":0.13,"GraspingClaw":0.14,"NefariousHowl":0.13},
+ "Chronos":{"ServoJab":0.17,"PistonCross":0.16,"StaticShield":0.17,"UppercutProtocol":0.17,"SweepProtocol":0.18,"TimeStopSlam":0.14},
+ "Oscur":{"SkitterJab":0.10,"WebFlick":0.10,"CrouchGuard":0.11,"Pounce":0.10,"LegSweep":0.15,"VenomDrop":0.10},
+ "Mobius":{"LoopFlick":0.16,"RibbonLine":0.20,"LoopShield":0.19,"SpiralUpper":0.19,"OrbitSweep":0.17,"MobiusBloom":0.19}}
+const SQUAD_FAMILY_DROP := {"Damon": {"Walk": 0.108, "GazeJab": 0.113, "StonePalm": 0.125, "PetrifyGuard": 0.117, "StoneUpper": 0.118, "GroundCrackStomp": 0.132, "BasiliskStare": 0.106}, "Lyon": {"FrostDraw": 0.114, "GaleSlash": 0.144, "IceGuard": 0.119, "RisingGale": 0.128, "CycloneSweep": 0.109, "AbsoluteZeroThrust": 0.134}, "Ramon": {"MouseClickJab": 0.12, "CableWhip": 0.107, "TabletShield": 0.111, "OverclockUpper": 0.119, "CursorSweep": 0.124, "SystemCrash": 0.11}, "Gordan": {"GloveJab": 0.147, "Cross": 0.146, "ClinchGuard": 0.158, "Hook": 0.195, "BodyBlow": 0.144, "KnockoutUpper": 0.144}, "Eric": {"BrotherJab": 0.085, "ShoulderTackle": 0.081, "BearGuard": 0.075, "WildHook": 0.077, "DinnerTableSlam": 0.102, "BigBrotherFinish": 0.105}, "Monica": {"ScoldJab": 0.067, "PurseSwing": 0.074, "MomGuard": 0.084, "Uppercut": 0.069, "Sweep": 0.074, "BecauseISaidSoSlam": 0.068}, "Natrena": {"SparkJab": 0.107, "GadgetSweep": 0.098, "EnergyGuard": 0.087, "RisingSpark": 0.099, "SpinKick": 0.103, "OverchargeBurst": 0.096}}
+const VARIANT_DROP := {"EricaCombat":{"CombatDraw":0.0,"DoubleSlash":0.0,"DeltaExecution":0.0},
+ "GinaPurple":{"PurplePalm":0.071,"SpinningChop":0.09,"VioletFinish":0.076},
+ "JeremyData":{"DataClick":0.0,"BufferOverflow":0.0,"BlueScreenHowl":0.0},
+ "NateBase":{"BaseJab":0.142,"MagmaRush":0.155,"EruptionUpper":0.132},
+ "ThemaBase":{"BaseDraw":0.178,"YellowGrind":0.123,"FoundationSlam":0.132}}
 const MESHY_CLIPS := ["Idle","VolumeClick","ShortSonicJab","BarrierRaise","BassUpper",
 	"StereoSweep","VoidHowl","ReadyChop","LeadPalm","ReverseChop","LowRoundhouse",
 	"JumpKnee","NeckChopFinish","BoardDraw","GrindDash","KickflipStrike",
@@ -636,7 +775,19 @@ const MESHY_CLIPS := ["Idle","VolumeClick","ShortSonicJab","BarrierRaise","BassU
 
 func _apply_ground(f: Dictionary, clip: String) -> void:
 	if not f.model: return
-	if clip == "Idle":
+	if VARIANT_DROP.has(f.id) and VARIANT_DROP[f.id].has(clip):
+		f.model.position.y = -float(VARIANT_DROP[f.id][clip])
+	elif SQUAD_FAMILY_DROP.has(f.id) and SQUAD_FAMILY_DROP[f.id].has(clip):
+		f.model.position.y = -float(SQUAD_FAMILY_DROP[f.id][clip])
+	elif VILLAIN_DROP.has(f.id) and VILLAIN_DROP[f.id].has(clip):
+		f.model.position.y = -float(VILLAIN_DROP[f.id][clip])
+	elif HERO_DROP.has(f.id) and HERO_DROP[f.id].has(clip):
+		f.model.position.y = -float(HERO_DROP[f.id][clip])
+	elif f.id == "Pink" and PINK_DROP.has(clip):
+		f.model.position.y = -float(PINK_DROP[clip])
+	elif f.id == "Simon" and SIMON_DROP.has(clip):
+		f.model.position.y = -float(SIMON_DROP[clip])
+	elif clip == "Idle":
 		f.model.position.y = -float(f.get("idle_drop", 0.0))
 	elif clip in MESHY_CLIPS:
 		f.model.position.y = 0.0
@@ -1178,8 +1329,8 @@ func _run_tests() -> void:
 	await get_tree().create_timer(0.4).timeout
 	_check("fight mode", mode == "fight")
 	_check("erica 29 anims", p1.anim.get_animation_list().size() >= 29)
-	_check("simon bank anims 16", cpu.anim.get_animation_list().size() == 16)
-	_check("simon weapon mounted", cpu.weapon != null)
+	_check("simon bank anims 27", cpu.anim.get_animation_list().size() == 27)
+	_check("simon fist no weapon", cpu.weapon == null)
 	var ea := _model_aabb(p1.model); var sa := _model_aabb(cpu.model)
 	print("PORT_TEST heights erica=", ea.size.y, " simon=", sa.size.y)
 	_check("simon display height ~3.17", sa.size.y > 2.9 and sa.size.y < 3.45)
@@ -1231,28 +1382,37 @@ func _run_tests() -> void:
 	sel_p1 = "Jeremy"; sel_cpu = "Chronos"; sel_arena = 8
 	_start_fight()
 	await get_tree().create_timer(0.4).timeout
-	_check("jeremy bank+meshy anims", p1.anim.get_animation_list().size() == 22 and p1.anim.has_animation("VoidHowl"))
+	_check("jeremy bank+meshy anims", p1.anim.get_animation_list().size() == 27 and p1.anim.has_animation("VoidHowl"))
 	_check("jeremy boombox mounted", p1.weapon != null)
 	_check("chronos loaded", cpu.id == "Chronos" and cpu.anim.has_animation("Idle"))
 	# Gina / Milky specials still work
 	sel_p1 = "Erica"; sel_cpu = "Gina"; sel_arena = 4
 	_start_fight()
 	await get_tree().create_timer(0.3).timeout
-	_check("gina 18 anims", cpu.anim.get_animation_list().size() == 18 and cpu.anim.has_animation("NeckChopFinish"))
+	_check("gina 19 anims", cpu.anim.get_animation_list().size() == 19 and cpu.anim.has_animation("NeckChopFinish"))
 	sel_cpu = "Milky"
 	_start_fight()
 	await get_tree().create_timer(0.3).timeout
-	_check("milky 6 anims", cpu.anim.get_animation_list().size() == 6)
+	_check("milky 13 anims", cpu.anim.get_animation_list().size() == 13)
 	sel_p1 = "Thema"; sel_cpu = "Nate"; sel_arena = 4
 	_start_fight()
 	await get_tree().create_timer(0.3).timeout
-	_check("thema meshy clips", p1.anim.get_animation_list().size() == 22 and p1.anim.has_animation("CometSlam") and _clip_for(p1, 2, CHAINS.Thema[2]) == "KickflipStrike")
-	_check("nate meshy clips", cpu.anim.get_animation_list().size() == 22 and cpu.anim.has_animation("Jab") and _clip_for(cpu, 5, CHAINS.Nate[5]) == "MagmaUpper")
+	_check("thema meshy clips", p1.anim.get_animation_list().size() == 27 and p1.anim.has_animation("CometSlam") and _clip_for(p1, 2, CHAINS.Thema[2]) == "KickflipStrike")
+	_check("nate meshy clips", cpu.anim.get_animation_list().size() == 27 and cpu.anim.has_animation("Jab") and _clip_for(cpu, 5, CHAINS.Nate[5]) == "MagmaUpper")
+	sel_p1 = "Pink"; sel_cpu = "Simon"; sel_arena = 4
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_check("simon 14 unique clips", cpu.anim.get_animation_list().size() == 27 and cpu.anim.has_animation("GroundSlam") and _clip_for(cpu, 5, CHAINS.Simon[5]) == "GroundSlam" and cpu.map.ko == "KO" and cpu.map.dodge == "Dodge" and _roster_entry("Simon")[3] == "")
+	_check("pink 14 unique clips", p1.anim.get_animation_list().size() == 27 and p1.anim.has_animation("PinkBarrage") and p1.anim.has_animation("KO") and _clip_for(p1, 5, CHAINS.Pink[5]) == "PinkBarrage" and p1.map.ko == "KO" and p1.map.dodge == "Dodge")
+	sel_p1 = "Jeremy"; sel_cpu = "Milky"; sel_arena = 4
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_check("heroes unique clips", p1.anim.get_animation_list().size() == 27 and p1.map.ko == "KO" and p1.map.dodge == "Dodge" and cpu.anim.get_animation_list().size() == 13 and cpu.anim.has_animation("LeapingBite") and cpu.map.block == "Block" and _clip_for(cpu, 1, ["x"]) == "OverheadSlam")
 	# --- phase 2: per-fighter chains / families / weapons / arena cam ---
 	for spec in [["Jeremy","Volume Click","Void Howl",6],["Gina","Ready Chop","Neck Chop Finish",6],
 			["Thema","Board Draw","Comet Slam",6],["Nate","Knuckle Cock","Magma Upper",6],
-			["Simon","Cast Flick","Cast Shield",3],["Lyon","Blade Chop","Blade Back",3],
-			["Damon","Brawl Jab","Brawl Upper",3],["Ramon","Gadget Poke","Gadget Show",3]]:
+			["Simon","Knuckle Punch","Ground Slam",6],["Lyon","Frost Draw","Absolute Zero Thrust",6],
+			["Damon","Gaze Jab","Basilisk Stare",6],["Ramon","Mouse Click Jab","System Crash",6]]:
 		var ms := _move_set(spec[0])
 		_check("chain %s %d steps" % [spec[0], spec[3]], ms.chain.size() == spec[3]
 			and ms.chain[0][0] == spec[1] and ms.chain[ms.chain.size()-1][0] == spec[2])
@@ -1260,6 +1420,15 @@ func _run_tests() -> void:
 		and _family("ThemaBase") == "skater" and _family("NateBase") == "fists"
 		and _family("Monica") == "gadget" and _family("Eric") == "brawler")
 	# Jeremy chain actually advances + damages in range (Void Howl finisher)
+	sel_p1 = "MaliceKing"; sel_cpu = "Chronos"; sel_arena = 4
+	_start_fight()
+	_check("villains unique clips", p1.anim.get_animation_list().size() == 22 and p1.anim.has_animation("KingsExecution") and cpu.anim.has_animation("TimeStopSlam") and _clip_for(p1, 5, CHAINS.MaliceKing[5]) == "KingsExecution" and _clip_for(cpu, 0, CHAINS.Chronos[0]) == "ServoJab")
+	sel_p1 = "Damon"; sel_cpu = "Gordan"; sel_arena = 4
+	_start_fight()
+	_check("squad family unique clips", p1.anim.get_animation_list().size() == 22 and p1.anim.has_animation("BasiliskStare") and cpu.anim.has_animation("KnockoutUpper") and _clip_for(p1, 5, CHAINS.Damon[5]) == "BasiliskStare" and _clip_for(cpu, 0, CHAINS.Gordan[0]) == "GloveJab")
+	sel_p1 = "EricaCombat"; sel_cpu = "ThemaBase"; sel_arena = 4
+	_start_fight()
+	_check("variants unique clips", p1.anim.get_animation_list().size() == 19 and p1.anim.has_animation("DeltaExecution") and cpu.anim.get_animation_list().size() == 19 and cpu.anim.has_animation("FoundationSlam") and _clip_for(p1, 2, ["x"]) == "DeltaExecution" and _clip_for(cpu, 2, ["x"]) == "FoundationSlam")
 	sel_p1 = "Jeremy"; sel_cpu = "Simon"; sel_arena = 4
 	_start_fight()
 	await get_tree().create_timer(0.4).timeout
@@ -1349,7 +1518,7 @@ func _run_tests() -> void:
 	_start_fight()
 	await get_tree().create_timer(0.4).timeout
 	_check("ramon new idle length ~3s", p1.anim.get_animation("Idle").length > 2.8)
-	_check("simon anims still 16", cpu.anim.get_animation_list().size() == 16)
+	_check("simon anims 27", cpu.anim.get_animation_list().size() == 27)
 	_check("idle_drop small", absf(float(p1.idle_drop)) < 0.30 and absf(float(cpu.idle_drop)) < 0.30)
 	_check("shared drop kept", absf(float(cpu.ground_drop) - 0.52) < 0.01)
 	_play(p1, "idle")
