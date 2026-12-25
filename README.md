@@ -11,14 +11,19 @@ AI (block/dodge chance grows per attack seen, dodges/jumps specials,
 jump-ins, whiff punish, baiting; --cpu-vs-cpu --seed=N runs both sides),
 F9 dummy toggle, rounds/timer.
 BGM instrumentals only: menu = Delta Glow instrumental, arena = Bought
-The Grave instrumental (N mute). Fresh Flow tracks later.
+The Grave instrumental (N mute, also mutes SFX/ambience). Fresh Flow tracks later.
+SFX: 173 wired sounds from Gabriel's Creamy Chronicles + Rich Integrity
+generated libraries (trimmed/normalized) — per-fighter swing/hit/special/ult
+for all 25 fighters (100), hit/block/dodge/hurt/whiff pools, footsteps by
+arena surface, combo/DATA/low-HP/timer cues, round/KO/win/lose/draw/perfect/
+story stingers, UI sounds, and a looping ambience bed per arena (10).
 All 25 fighters carry unique Meshy animation sets (556 animations total,
 promoted 2026-12-24): Erica 30, Gina 19, Milky 13, heroes/villains/
 squad/family/variants unique idles, chains and reactions. Thema board tracks her feet
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --path . -- --test   (90 PASS / 0 FAIL; extended harness 672/672)
+Test: godot --path . -- --test   (92 PASS / 0 FAIL; extended harness 672/672)
 Controls: 1 Story / 2 Versus / 3 toggle 2P, Q/E cycle P1, Z/X cycle CPU,
 [ ] arena, Enter start/next rival, A/D move, Shift run, Space hop,
 J light chain, K heavy, L Delta Wave, U ult, C dodge, B block hold,

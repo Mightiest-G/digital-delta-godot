@@ -937,7 +937,7 @@ func _build_select() -> void:
 		var ab := Button.new(); ab.text = ARENAS[i][1]
 		ab.position = Vector2(60 + (i % 5) * 240, 552 + (i / 5) * 36); ab.size = Vector2(230, 30)
 		var idx := i
-		ab.pressed.connect(func() -> void: sel_arena = idx; _refresh_select())
+		ab.pressed.connect(func() -> void: sel_arena = idx; _sfx_named("ui_pick_arena", -9.0); _refresh_select())
 		select_layer.add_child(ab); sel_arena_btns.append(ab)
 	var start := Button.new(); start.text = "START FIGHT"
 	start.position = Vector2(520, 490); start.size = Vector2(240, 46)
@@ -950,6 +950,7 @@ func _build_select() -> void:
 	_refresh_select()
 
 func _set_game_mode(m: String) -> void:
+	if m != game_mode: _sfx_named("ui_mode", -9.0)
 	game_mode = m
 	if m == "Story":
 		if not _roster_entry(sel_p1)[4]: sel_p1 = "Erica"
@@ -965,14 +966,16 @@ func _cycle_pick(is_p1: bool, dir: int) -> void:
 func _pick_p1(id: String) -> void:
 	if game_mode == "Story" and not _roster_entry(id)[4]:
 		select_info.text = "Story lead: Erica or Jeremy only"
+		_sfx_named("ui_denied", -9.0)
 		return
-	sel_p1 = id; _refresh_select()
+	sel_p1 = id; _sfx_fighter({"id": id}, "swing", -11.0); _refresh_select()
 
 func _pick_cpu(id: String) -> void:
 	if game_mode == "Story":
 		select_info.text = "Story rival is Milky"
+		_sfx_named("ui_denied", -9.0)
 		return
-	sel_cpu = id; _refresh_select()
+	sel_cpu = id; _sfx_fighter({"id": id}, "swing", -11.0, 0.9); _refresh_select()
 
 func _style_button(b: Button, bg: Color, fg: Color) -> void:
 	var sb := StyleBoxFlat.new(); sb.bg_color = bg
@@ -1022,7 +1025,8 @@ func _start_fight() -> void:
 	hud.p1_name.text = _roster_entry(sel_p1)[1].to_upper()
 	hud.cpu_name.text = _roster_entry(sel_cpu)[1].to_upper()
 	print("PORT fight ", sel_p1, " vs ", sel_cpu, " @ ", ARENAS[sel_arena][0], " ", game_mode)
-	_play_bgm("arena")
+	_play_bgm("arena"); _play_ambience(ARENAS[sel_arena][0])
+	_sfx_named("fight_start", -7.0)
 
 func _reset_round_state() -> void:
 	p1.hp = 100.0; cpu.hp = 100.0; p1.data = 0.0; cpu.data = 0.0; timer_left = 99.0; round_over = false; paused_game = false
@@ -1033,11 +1037,14 @@ func _reset_round_state() -> void:
 			brain.foe_was_attacking = false; brain.air_attack_done = false
 	cpu_timer = 1.2
 	combo = 0; hud.center.text = ""; hud.combo.text = ""; hud.move.text = ""
+	low_hp_warned = {"p1": false, "cpu": false}; timer_warned = false
+	data_warned = {"p1": 0, "cpu": 0}
 	if hud.has("banner"):
 		hud.banner.text = ""; hud.banner_sub.text = ""; hud.banner_bg.visible = false
 
 func _start_round() -> void:
 	round_num += 1
+	_sfx_named("round_start", -8.0)
 	_reset_round_state()
 	p1.root.position = Vector3(-2.5, 0.05, 0); p1.root.velocity = Vector3.ZERO
 	cpu.root.position = Vector3(2.5, 0, 0); cpu.root.velocity = Vector3.ZERO
@@ -1057,6 +1064,7 @@ func _strike(atk: Dictionary, def: Dictionary, step: Array, heavy: bool) -> void
 	if def.hurt in overlaps:
 		_apply_hit(atk, def, float(step[1]), heavy, float(step[2]), float(step[3]))
 	else:
+		_sfx_pool("whiff", 4, -12.0)
 		print("PORT whiff ", atk.id, " ", step[0], " -> ", def.id)
 		_open_punish(def, 0.85)  # whiffed swing = punish window for the defender AI
 
@@ -1065,19 +1073,25 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 	if round_over: return
 	var blocking: bool = def.state == "BlockHold"
 	if def.state == "Dodge":
+		_sfx_pool("dodge", 3, -10.0)
 		print("PORT dodged ", def.id); _open_punish(def, 0.85); return
 	if blocking:
 		def.hp = maxf(0.0, def.hp - maxf(1.0, dmg * 0.1))
 		def.lock = maxf(def.lock, 0.22 if heavy else 0.14)  # blockstun
 		def.root.position.x = clampf(def.root.position.x + atk.facing * 0.18, -bound_x, bound_x)
-		_play(def, "block", 0.05); _sfx_named("block"); _open_punish(def, 0.5)
+		_play(def, "block", 0.05)
+		_sfx_named("block_heavy" if heavy else "block_2", -7.0, rng.randf_range(0.95, 1.05))
+		_open_punish(def, 0.5)
 	else:
 		def.hp = maxf(0.0, def.hp - dmg)
-		_play(def, "hurt", 0.05); _sfx_named("hit_heavy" if heavy else "hit_light")
+		_play(def, "hurt", 0.05)
+		_sfx_fighter(atk, "hit", -4.0 if heavy else -7.0, 0.9 if heavy else rng.randf_range(0.96, 1.08))
+		_sfx_pool("hurt", 4, -13.0)
 		def.state = "Hurt"; def.lock = 0.55 if heavy else 0.4
 		def.root.position.x = clampf(def.root.position.x + atk.facing * knock * 0.11,
 			-bound_x, bound_x)
 		if launch > 1.5:
+			_sfx_named("launch", -10.0)
 			def.vy = launch * 0.62
 			if def.is_player: def.root.velocity.y = def.vy
 	atk.data = minf(100.0, atk.data + (10.0 if heavy else 7.0))
@@ -1085,8 +1099,10 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 	if atk.is_player:
 		combo += 1; combo_timer = 2.0
 		hud.combo.text = "%d HITS" % combo if combo > 1 else ""
+		if combo in [3, 5, 8, 12]: _sfx_named("combo_%d" % combo, -8.0)
 	print("PORT hit ", atk.id, " ", atk.last_move, " -> ", def.id, " dmg=", dmg, " hp=", def.hp)
 	if def.hp <= 0.0:
+		_sfx_named("ko", -4.0); _sfx_named("ko_fall", -6.0)
 		_play(def, "ko", 0.05)
 		_end_round(atk.is_player, "K.O.")
 
@@ -1111,6 +1127,7 @@ func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
 	elif f.id == "Gina" and heavy: clip = "RoundhouseKick"
 	elif f.id == "Milky" and heavy: clip = "ChestBeat"
 	_play_named(f, clip, 0.07)
+	_sfx_fighter(f, "swing", -9.0, 0.92 + 0.05 * idx)
 	# lunge + hop (Unity ComboChain lungeSpeed/hop, display scale)
 	var lunge := float(step[4]) * float(step[6]) * 0.55
 	var gap: float = (foe.root.position.x - f.root.position.x) * f.facing
@@ -1147,7 +1164,7 @@ func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 	waves.append({"area": area, "dir": f.facing, "atk": f, "def": foe, "life": 1.6,
 		"dmg": float(step[1]), "knock": float(step[2]), "launch": float(step[3])})
 	if hud.has("move") and f.is_player: hud.move.text = "%s: %s" % [f.id, step[0]]
-	_sfx_named("special")
+	_sfx_fighter(f, "special", -6.0)
 	print("PORT special ", f.id, " ", step[0])
 
 func _ult(f: Dictionary, foe: Dictionary) -> void:
@@ -1155,12 +1172,14 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 	f.data = 0.0
 	f.state = "Attack"; f.lock = maxf(f.lock, 0.85); f.last_move = "Chronos Connection"
 	_play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.05)
-	_sfx_named("ult")
+	_sfx_fighter(f, "ult", -4.0); _sfx_named("ult", -10.0)
 	hud.center.text = "CHRONOS CONNECTION"
 	print("PORT ult ", f.id)
 	var d := absf(foe.root.position.x - f.root.position.x)
 	if d < 4.5:
 		_apply_hit(f, foe, 20.0, true)
+	else:
+		_sfx_named("ult_whiff", -9.0)
 	if not test_mode:
 		await get_tree().create_timer(1.4).timeout
 		if not round_over: hud.center.text = ""
@@ -1168,7 +1187,15 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 func _end_round(player_won: bool, reason: String, draw := false) -> void:
 	if round_over: return
 	round_over = true
-	_sfx_named("win")
+	if reason == "TIME": _sfx_named("time_up", -6.0)
+	if draw: _sfx_named("draw", -6.0)
+	elif p1_rounds + (1 if player_won else 0) >= 2 or cpu_rounds + (0 if player_won else 1) >= 2:
+		_sfx_named("match_win" if player_won else "match_lose", -5.0)
+		if player_won and p1.hp >= 100.0: _sfx_named("perfect", -6.0)
+		if game_mode == "Story" and player_won and story_stage >= STORY_LADDER.size() - 1:
+			_sfx_named("story_clear", -5.0)
+	else:
+		_sfx_named("win", -8.0)
 	if draw: pass
 	elif player_won: p1_rounds += 1
 	else: cpu_rounds += 1
@@ -1235,22 +1262,92 @@ func _play_bgm(kind: String) -> void:
 # hit_heavy=Kick Impact, special=Electric Shock, win=Victory Stinger
 # (Creamy Chronicles SFX, local); block=Shield Block, ult=Critical Hit
 # Ding (Rich Integrity SFX, also on R2 rich-integrity-assets/audio/).
+# 173 SFX (Gabriel's Creamy/Rich generated libraries, trimmed+normalized;
+# build: digital-delta/sfx-build/build_sfx.py, provenance sfx_manifest.json).
+# Per-fighter swing/hit/special/ult (25x4=100) + generic event pools +
+# 10 arena ambience loops + legacy 6. Every key is wired to a game event.
+const SFX_BANK := [
+	"block","hit_heavy","hit_light","special","ult","win",
+	"erica_swing","erica_hit","erica_special","erica_ult","ericacombat_swing","ericacombat_hit",
+	"ericacombat_special","ericacombat_ult","jeremy_swing","jeremy_hit","jeremy_special","jeremy_ult",
+	"jeremydata_swing","jeremydata_hit","jeremydata_special","jeremydata_ult","gina_swing","gina_hit",
+	"gina_special","gina_ult","ginapurple_swing","ginapurple_hit","ginapurple_special","ginapurple_ult",
+	"thema_swing","thema_hit","thema_special","thema_ult","themabase_swing","themabase_hit",
+	"themabase_special","themabase_ult","nate_swing","nate_hit","nate_special","nate_ult",
+	"natebase_swing","natebase_hit","natebase_special","natebase_ult","milky_swing","milky_hit",
+	"milky_special","milky_ult","ramon_swing","ramon_hit","ramon_special","ramon_ult",
+	"lyon_swing","lyon_hit","lyon_special","lyon_ult","pink_swing","pink_hit",
+	"pink_special","pink_ult","damon_swing","damon_hit","damon_special","damon_ult",
+	"mobius_swing","mobius_hit","mobius_special","mobius_ult","nefarious_swing","nefarious_hit",
+	"nefarious_special","nefarious_ult","simon_swing","simon_hit","simon_special","simon_ult",
+	"gordan_swing","gordan_hit","gordan_special","gordan_ult","eric_swing","eric_hit",
+	"eric_special","eric_ult","monica_swing","monica_hit","monica_special","monica_ult",
+	"natrena_swing","natrena_hit","natrena_special","natrena_ult","oscur_swing","oscur_hit",
+	"oscur_special","oscur_ult","chronos_swing","chronos_hit","chronos_special","chronos_ult",
+	"maliceking_swing","maliceking_hit","maliceking_special","maliceking_ult","whiff_1","whiff_2",
+	"whiff_3","whiff_4","hurt_1","hurt_2","hurt_3","hurt_4",
+	"block_2","block_heavy","dodge_1","dodge_2","dodge_3","jump",
+	"land","launch","ko_fall","wave_expire","taunt_milky","ult_whiff",
+	"step_grass","step_stone","step_metal","step_gravel","step_snow","step_forest",
+	"combo_3","combo_5","combo_8","combo_12","data_ready","data_full",
+	"low_hp","round_start","fight_start","ko","match_win","match_lose",
+	"draw","perfect","story_clear","story_next","timer_warn","time_up",
+	"ui_click","ui_pick_fighter","ui_pick_arena","ui_mode","ui_back","ui_pause",
+	"ui_unpause","ui_mute","ui_dummy","ui_2p","ui_arena_switch","ui_restart",
+	"ui_denied","amb_suburbanstreet","amb_classroom2b","amb_oaktreepark","amb_digitalwarehouse","amb_burgerbell",
+	"amb_schoolcourtyard","amb_roarhanddojo","amb_malicavern","amb_eclipsesky","amb_briefingroom"]
+const ARENA_STEP := {"SuburbanStreet":"step_gravel","Classroom2B":"step_stone",
+	"OakTreePark":"step_grass","DigitalWarehouse":"step_metal","BurgerBell":"step_stone",
+	"SchoolCourtyard":"step_gravel","RoarHandDojo":"step_forest","MaliCavern":"step_stone",
+	"EclipseSky":"step_snow","BriefingRoom":"step_metal"}
 var sfx_cache := {}
+var amb: AudioStreamPlayer
+var amb_arena := ""
+var sfx_last_pool := {}
+var low_hp_warned := {"p1": false, "cpu": false}
+var timer_warned := false
+var data_warned := {"p1": 0, "cpu": 0}
 var sfx_pool: Array[AudioStreamPlayer] = []
-func _sfx_named(name: String) -> void:
-	if test_mode: return
+func _sfx_stream(name: String) -> AudioStream:
 	if not sfx_cache.has(name):
 		var path := "res://assets/audio/sfx/" + name + ".mp3"
 		if not ResourceLoader.exists(path):
-			print("PORT SFX missing ", path); return
+			print("PORT SFX missing ", path); return null
 		sfx_cache[name] = load(path)
+	return sfx_cache[name]
+func _sfx_named(name: String, vol_db := -6.0, pitch := 1.0) -> void:
+	if test_mode or bgm_muted: return
+	var stream := _sfx_stream(name)
+	if stream == null: return
 	if sfx_pool.is_empty():
-		for i in 8:
+		for i in 16:
 			var pl := AudioStreamPlayer.new(); add_child(pl); sfx_pool.append(pl)
 	for pl in sfx_pool:
 		if not pl.playing:
-			pl.stream = sfx_cache[name]; pl.volume_db = -6.0; pl.play(); return
-	sfx_pool[0].stream = sfx_cache[name]; sfx_pool[0].play()
+			pl.stream = stream; pl.volume_db = vol_db; pl.pitch_scale = pitch; pl.play(); return
+	sfx_pool[0].stream = stream; sfx_pool[0].volume_db = vol_db
+	sfx_pool[0].pitch_scale = pitch; sfx_pool[0].play()
+func _sfx_fighter(f: Dictionary, kind: String, vol_db := -6.0, pitch := 1.0) -> void:
+	_sfx_named(str(f.id).to_lower() + "_" + kind, vol_db, pitch)
+func _sfx_pool(prefix: String, count: int, vol_db := -8.0) -> void:
+	var idx := rng.randi_range(1, count)
+	if count > 1 and idx == int(sfx_last_pool.get(prefix, 0)): idx = idx % count + 1
+	sfx_last_pool[prefix] = idx
+	_sfx_named("%s_%d" % [prefix, idx], vol_db, rng.randf_range(0.94, 1.06))
+func _play_ambience(arena_id: String) -> void:
+	if test_mode: return
+	if amb == null:
+		amb = AudioStreamPlayer.new(); add_child(amb)
+	if amb_arena == arena_id and amb.playing: return
+	var stream: AudioStreamMP3 = _sfx_stream("amb_" + arena_id.to_lower())
+	if stream == null: return
+	stream = stream.duplicate(); stream.loop = true
+	amb_arena = arena_id; amb.stream = stream; amb.volume_db = -26.0
+	if not bgm_muted: amb.play()
+	print("PORT ambience ", arena_id)
+func _stop_ambience() -> void:
+	if amb: amb.stop()
+	amb_arena = ""
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		queued_keys[event.physical_keycode] = true
@@ -1435,6 +1532,7 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 		print("PORT_AI t=%.1f %s BLOCK seen=%d" % [clip_time, side, brain.seen_attacks])
 	elif cmd.state == "dodge" and me.lock <= 0.0:
 		me.state = "Dodge"; me.lock = 0.55; brain.timer = 1.4; _play(me, "dodge", 0.07)
+		_sfx_pool("dodge", 3, -11.0)
 		me.root.position.x = clampf(me.root.position.x - me.facing * 1.4, -bound_x, bound_x)
 		ai_stats[side].dodge += 1
 		print("PORT_AI t=%.1f %s DODGE seen=%d" % [clip_time, side, brain.seen_attacks])
@@ -1443,7 +1541,7 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 		brain.jump_cd = rng.randf_range(2.0, 3.5); brain.air_attack_done = false
 		if me.is_player: me.root.velocity.y = 6.8
 		else: me.vy = 6.8
-		_play(me, "jump", 0.07)
+		_play(me, "jump", 0.07); _sfx_named("jump", -11.0)
 		ai_stats[side].jump += 1
 		print("PORT_AI t=%.1f %s JUMP dist=%.2f" % [clip_time, side, absf(d)])
 	elif cmd.state == "ult" and me.lock <= 0.0:
@@ -1463,6 +1561,7 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 			print("PORT_AI t=%.1f %s PUNISH dist=%.2f" % [clip_time, side, absf(d)])
 		if me.id == "Milky" and rng.randf() < 0.2:
 			_play(me, "heavy", 0.07); me.lock = 1.0  # ChestBeat taunt, no damage
+			_sfx_named("taunt_milky", -7.0)
 			print("PORT milky chestbeat taunt")
 		else:
 			_attack(me, foe, cmd.heavy)
@@ -1485,7 +1584,7 @@ func _physics_process(delta: float) -> void:
 		if mode == "select" and not test_mode:
 			if _pressed(KEY_1): _set_game_mode("Story")
 			if _pressed(KEY_2): _set_game_mode("Versus")
-			if _pressed(KEY_3): two_player = not two_player; _refresh_select()
+			if _pressed(KEY_3): two_player = not two_player; _sfx_named("ui_2p", -9.0); _refresh_select()
 			if _pressed(KEY_Q): _cycle_pick(true, -1)
 			if _pressed(KEY_E): _cycle_pick(true, 1)
 			if _pressed(KEY_Z): _cycle_pick(false, -1)
@@ -1502,7 +1601,9 @@ func _physics_process(delta: float) -> void:
 	if cpu.root.position.y > 0.0 or cpu.vy > 0.0:
 		cpu.vy -= 20.0 * delta
 		cpu.root.position.y = maxf(0.0, cpu.root.position.y + cpu.vy * delta)
-		if cpu.root.position.y <= 0.0: cpu.vy = 0.0
+		if cpu.root.position.y <= 0.0:
+			if cpu.vy < -3.0: _sfx_named("land", -12.0)
+			cpu.vy = 0.0
 	if combo_timer > 0.0:
 		combo_timer -= delta
 		if combo_timer <= 0.0: combo = 0; hud.combo.text = ""
@@ -1515,21 +1616,28 @@ func _physics_process(delta: float) -> void:
 	if not test_mode and not demo_mode:
 		# match-end / pause keys work even when round_over (playtest major bug)
 		if _pressed(KEY_R):
+			_sfx_named("ui_restart", -9.0)
 			p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false; _start_round()
 		if _pressed(KEY_ESCAPE):
+			_sfx_named("ui_back", -9.0); _stop_ambience()
 			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select(); _play_bgm("menu"); return
 		if _pressed(KEY_P):
 			paused_game = not paused_game
+			_sfx_named("ui_pause" if paused_game else "ui_unpause", -9.0)
 			hud.center.text = "PAUSED — P resume" if paused_game else ""
 			if bgm: bgm.stream_paused = paused_game
+			if amb: amb.stream_paused = paused_game
 		if _pressed(KEY_N):
 			bgm_muted = not bgm_muted
-			if bgm_muted: bgm.stop()
-			elif bgm_kind != "": bgm.play()
+			if bgm_muted: bgm.stop(); _stop_ambience()
+			elif bgm_kind != "":
+				bgm.play(); _play_ambience(ARENAS[sel_arena][0])
+			_sfx_named("ui_mute", -9.0)
 			print("PORT BGM muted=", bgm_muted)
 		if paused_game: return
 		if match_over and _pressed(KEY_ENTER) and game_mode == "Story" \
 				and p1_rounds >= 2 and story_stage < STORY_LADDER.size() - 1:
+			_sfx_named("story_next", -7.0)
 			story_stage += 1; _start_fight(); return
 	if not test_mode and not demo_mode and not round_over and not cpu_vs_cpu:
 		if Input.is_physical_key_pressed(KEY_A) or touch_held.get("left", false): move -= 1
@@ -1543,10 +1651,11 @@ func _physics_process(delta: float) -> void:
 		if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_LEFT): move = -1
 		if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_RIGHT): move = 1
 		if _pressed(KEY_F9):
-			training_dummy = not training_dummy
+			training_dummy = not training_dummy; _sfx_named("ui_dummy", -9.0)
 			print("PORT training dummy ", training_dummy)
 		if _pressed(KEY_V):
 			_build_arena((sel_arena + 1) % ARENAS.size())
+			_sfx_named("ui_arena_switch", -9.0); _play_ambience(ARENAS[sel_arena][0])
 			_play_bgm("arena")
 		if p1.lock <= 0.0:
 			if _pressed(KEY_J) or Input.is_joy_button_pressed(0, JOY_BUTTON_X): _attack(p1, cpu, false)
@@ -1555,7 +1664,7 @@ func _physics_process(delta: float) -> void:
 			elif _pressed(KEY_U): _ult(p1, cpu)
 			elif _pressed(KEY_C) or Input.is_joy_button_pressed(0, JOY_BUTTON_B):
 				p1.state = "Dodge"; p1.lock = 0.55
-				_play(p1, "dodge", 0.07)
+				_play(p1, "dodge", 0.07); _sfx_pool("dodge", 3, -11.0)
 				p1.root.velocity.x = -p1.facing * 6.0
 			elif Input.is_physical_key_pressed(KEY_B) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER):
 				p1.state = "BlockHold"; _play(p1, "block")
@@ -1564,11 +1673,14 @@ func _physics_process(delta: float) -> void:
 			and not test_mode and not demo_mode and not cpu_vs_cpu:
 		p1.state = "Idle"
 	if not p1.root.is_on_floor():
+		p1.was_air = true
 		p1.root.velocity.y -= 20.0 * delta
+	elif p1.get("was_air", false):
+		p1.was_air = false; _sfx_named("land", -12.0)
 	elif not test_mode and not demo_mode and not round_over \
 			and not cpu_vs_cpu and (Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)) and p1.lock <= 0.0:
 		p1.root.velocity.y = 6.8
-		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07)
+		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07); _sfx_named("jump", -11.0)
 	if cpu_vs_cpu: move = 0.0
 	var running := Input.is_physical_key_pressed(KEY_SHIFT)
 	if p1.lock > 0.0 and p1.state != "Dodge":
@@ -1585,6 +1697,7 @@ func _physics_process(delta: float) -> void:
 	cpu.root.position.z = 0.0
 	p1.root.rotation.y = move_toward(p1.root.rotation.y, PI / 2.0 * p1.facing, TURN_CAP * delta)
 	var speed := absf(p1.root.velocity.x)
+	_step_sfx(p1, speed, delta); _step_sfx(cpu, RUN_SPEED if cpu.state == "Run" else (WALK_SPEED if cpu.state in ["Walk", "Idle"] and cpu.lock <= 0.0 and absf(cpu.root.position.x - p1.root.position.x) > 2.2 else 0.0), delta)
 	if p1.lock <= 0.0 and p1.root.is_on_floor() and p1.state != "BlockHold" and not round_over and not board_demo and not cpu_vs_cpu:
 		p1.state = "Idle" if speed < 0.12 else ("Walk" if speed < 4.2 else "Run")
 		_play(p1, "idle" if speed < 0.12 else ("walk" if speed < 4.2 else "run"))
@@ -1596,6 +1709,7 @@ func _physics_process(delta: float) -> void:
 		if hit_def:
 			_apply_hit(w.atk, w.def, w.dmg, false, w.knock, w.launch)
 		if hit_def or w.life <= 0.0 or absf(w.area.position.x) > bound_x + 1.0:
+			if not hit_def: _sfx_named("wave_expire", -14.0)
 			w.area.queue_free(); waves.erase(w)
 	_update_cpu(delta)
 	if cpu_vs_cpu:
@@ -1613,6 +1727,12 @@ func _physics_process(delta: float) -> void:
 	_update_camera(delta)
 	_update_hud()
 
+func _step_sfx(f: Dictionary, speed: float, delta: float) -> void:
+	if speed < 0.5 or round_over or f.root.position.y > 0.05: return
+	f.step_t = float(f.get("step_t", 0.0)) - delta
+	if f.step_t <= 0.0:
+		f.step_t = 0.30 if speed > 4.2 else 0.42
+		_sfx_named(ARENA_STEP.get(ARENAS[sel_arena][0], "step_gravel"), -20.0, rng.randf_range(0.92, 1.08))
 func _update_camera(delta: float) -> void:
 	if p1.is_empty(): return
 	var cfg: Array = ARENA_CAM[ARENAS[sel_arena][0]]
@@ -1625,6 +1745,16 @@ func _update_camera(delta: float) -> void:
 
 func _update_hud() -> void:
 	if p1.is_empty(): return
+	if not round_over and timer_left <= 10.0 and timer_left > 0.0 and not timer_warned:
+		timer_warned = true; _sfx_named("timer_warn", -9.0)
+	for side in ["p1", "cpu"]:
+		var f: Dictionary = p1 if side == "p1" else cpu
+		if f.hp > 0.0 and f.hp <= 25.0 and not low_hp_warned[side]:
+			low_hp_warned[side] = true; _sfx_named("low_hp", -10.0)
+		var tier := 2 if f.data >= 100.0 else (1 if f.data >= 30.0 else 0)
+		if tier > int(data_warned[side]):
+			_sfx_named("data_full" if tier == 2 else "data_ready", -11.0)
+		data_warned[side] = tier
 	hud.p1_bar.size.x = 414.0 * p1.hp / 100.0
 	hud.cpu_bar.size.x = 414.0 * cpu.hp / 100.0
 	hud.p1_data.size.x = 294.0 * p1.data / 100.0
@@ -1992,6 +2122,18 @@ func _run_tests() -> void:
 	_check("bgm delta glow + bought grave instrumentals loop", menu_bgm != null and arena_bgm != null
 		and menu_bgm.loop and arena_bgm.loop
 		and menu_bgm.get_length() > 50.0 and arena_bgm.get_length() > 120.0)
+	var sfx_ok := 0
+	for k in SFX_BANK:
+		var st := _sfx_stream(k)
+		if st != null and st.get_length() > 0.1: sfx_ok += 1
+		else: print("PORT_TEST sfx missing/short ", k)
+	_check("sfx bank >=100 wired files load (%d/%d)" % [sfx_ok, SFX_BANK.size()],
+		SFX_BANK.size() >= 100 and sfx_ok == SFX_BANK.size())
+	var fighter_sfx := 0
+	for r in ROSTER:
+		for kind in ["swing", "hit", "special", "ult"]:
+			if (str(r[0]).to_lower() + "_" + kind) in SFX_BANK: fighter_sfx += 1
+	_check("per-fighter sfx 25x4=100", fighter_sfx == 100)
 	print("PORT_TEST DONE failures=", test_failures)
 	get_tree().quit(1 if test_failures > 0 else 0)
 
