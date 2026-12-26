@@ -206,6 +206,11 @@ var bgm: AudioStreamPlayer
 var bgm_kind := ""
 var bgm_muted := false
 var bgm_cache := {}
+var speech_on := true
+var speech_unlocked := false
+var last_spoken := ""
+var spoken_log: Array = []
+var hp_announced := {"p1": 100, "cpu": 100}
 const STORY_LADDER := ["Milky","Pink","Damon","Nefarious","MaliceKing"]
 var bound_x := BOUND_X
 
@@ -249,6 +254,8 @@ func _ready() -> void:
 		if cpu_vs_cpu: hud.center.text = "CPU vs CPU"
 	print("PORT roster=", ROSTER.size(), " arenas=", ARENAS.size(), " weapons=", WEAPONS.size(), " mode=", mode)
 	_play_bgm("arena" if mode == "fight" else "menu")
+	if mode == "select" and not test_mode and not demo_mode:
+		_speak("Digital Delta. " + _select_summary(), true)
 	if test_mode: _run_tests()
 	if board_demo: _run_board_demo()
 	elif demo_mode and not reel_mode: _run_demo()
@@ -890,7 +897,7 @@ func _build_hud() -> void:
 		tb.button_down.connect(func() -> void: _touch(act, true))
 		tb.button_up.connect(func() -> void: _touch(act, false))
 	hud.help = _label(layer, Vector2(30, 672), 16,
-		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) P pause N music F9 dummy V arena R restart Esc select | 2P: arrows + , . / M")
+		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) P pause N music T speech H status F9 dummy V arena R restart Esc select | 2P: arrows + , . / M")
 
 var touch_held := {}
 func _touch(act: String, down: bool) -> void:
@@ -937,7 +944,7 @@ func _build_select() -> void:
 		var ab := Button.new(); ab.text = ARENAS[i][1]
 		ab.position = Vector2(60 + (i % 5) * 240, 552 + (i / 5) * 36); ab.size = Vector2(230, 30)
 		var idx := i
-		ab.pressed.connect(func() -> void: sel_arena = idx; _sfx_named("ui_pick_arena", -9.0); _refresh_select())
+		ab.pressed.connect(func() -> void: sel_arena = idx; _sfx_named("ui_pick_arena", -9.0); _refresh_select(); _speak("Arena " + ARENAS[idx][1]))
 		select_layer.add_child(ab); sel_arena_btns.append(ab)
 	var start := Button.new(); start.text = "START FIGHT"
 	start.position = Vector2(520, 490); start.size = Vector2(240, 46)
@@ -947,10 +954,16 @@ func _build_select() -> void:
 	select_info = _label(select_layer, Vector2(290, 456), 24, "")
 	select_info.size = Vector2(700, 30)
 	select_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Screen-reader / keyboard: every select button speaks on focus.
+	for b in sel_p1_btns.values() + sel_cpu_btns.values() + sel_arena_btns + sel_mode_btns.values() + [start]:
+		var btn: Button = b
+		btn.focus_mode = Control.FOCUS_ALL
+		btn.focus_entered.connect(func() -> void: _speak(btn.text))
+	start.grab_focus()
 	_refresh_select()
 
 func _set_game_mode(m: String) -> void:
-	if m != game_mode: _sfx_named("ui_mode", -9.0)
+	if m != game_mode: _sfx_named("ui_mode", -9.0); _speak(m + " mode.")
 	game_mode = m
 	if m == "Story":
 		if not _roster_entry(sel_p1)[4]: sel_p1 = "Erica"
@@ -966,16 +979,16 @@ func _cycle_pick(is_p1: bool, dir: int) -> void:
 func _pick_p1(id: String) -> void:
 	if game_mode == "Story" and not _roster_entry(id)[4]:
 		select_info.text = "Story lead: Erica or Jeremy only"
-		_sfx_named("ui_denied", -9.0)
+		_sfx_named("ui_denied", -9.0); _speak("Story lead is Erica or Jeremy only.", true)
 		return
-	sel_p1 = id; _sfx_fighter({"id": id}, "swing", -11.0); _refresh_select()
+	sel_p1 = id; _sfx_fighter({"id": id}, "swing", -11.0); _refresh_select(); _speak("Player 1 " + str(_roster_entry(id)[1]))
 
 func _pick_cpu(id: String) -> void:
 	if game_mode == "Story":
 		select_info.text = "Story rival is Milky"
-		_sfx_named("ui_denied", -9.0)
+		_sfx_named("ui_denied", -9.0); _speak("Story rival is Milky.", true)
 		return
-	sel_cpu = id; _sfx_fighter({"id": id}, "swing", -11.0, 0.9); _refresh_select()
+	sel_cpu = id; _sfx_fighter({"id": id}, "swing", -11.0, 0.9); _refresh_select(); _speak("Opponent " + str(_roster_entry(id)[1]))
 
 func _style_button(b: Button, bg: Color, fg: Color) -> void:
 	var sb := StyleBoxFlat.new(); sb.bg_color = bg
@@ -1027,6 +1040,8 @@ func _start_fight() -> void:
 	print("PORT fight ", sel_p1, " vs ", sel_cpu, " @ ", ARENAS[sel_arena][0], " ", game_mode)
 	_play_bgm("arena"); _play_ambience(ARENAS[sel_arena][0])
 	_sfx_named("fight_start", -7.0)
+	hp_announced = {"p1": 100, "cpu": 100}
+	_speak("%s versus %s at %s. Round 1. Fight! Press H any time for health and distance." % [_roster_entry(sel_p1)[1], _roster_entry(sel_cpu)[1], ARENAS[sel_arena][1]], true)
 
 func _reset_round_state() -> void:
 	p1.hp = 100.0; cpu.hp = 100.0; p1.data = 0.0; cpu.data = 0.0; timer_left = 99.0; round_over = false; paused_game = false
@@ -1045,6 +1060,8 @@ func _reset_round_state() -> void:
 func _start_round() -> void:
 	round_num += 1
 	_sfx_named("round_start", -8.0)
+	hp_announced = {"p1": 100, "cpu": 100}
+	_speak("Round %d. Fight!" % round_num, true)
 	_reset_round_state()
 	p1.root.position = Vector3(-2.5, 0.05, 0); p1.root.velocity = Vector3.ZERO
 	cpu.root.position = Vector3(2.5, 0, 0); cpu.root.velocity = Vector3.ZERO
@@ -1101,6 +1118,15 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 		hud.combo.text = "%d HITS" % combo if combo > 1 else ""
 		if combo in [3, 5, 8, 12]: _sfx_named("combo_%d" % combo, -8.0)
 	print("PORT hit ", atk.id, " ", atk.last_move, " -> ", def.id, " dmg=", dmg, " hp=", def.hp)
+	if atk.is_player and combo in [3, 5, 8, 12]:
+		_speak("%d hit combo!" % combo)
+	var def_side := "p1" if def.is_player else "cpu"
+	for mark in [75, 50, 25]:
+		if def.hp <= mark and int(hp_announced[def_side]) > mark and def.hp > 0.0:
+			hp_announced[def_side] = mark
+			_speak("%s at %d health." % [_roster_entry(def.id)[1], int(def.hp)])
+	if blocking and def.is_player:
+		_speak("Blocked.")
 	if def.hp <= 0.0:
 		_sfx_named("ko", -4.0); _sfx_named("ko_fall", -6.0)
 		_play(def, "ko", 0.05)
@@ -1166,6 +1192,7 @@ func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 	if hud.has("move") and f.is_player: hud.move.text = "%s: %s" % [f.id, step[0]]
 	_sfx_fighter(f, "special", -6.0)
 	print("PORT special ", f.id, " ", step[0])
+	_speak(("%s special, %s!" % [_roster_entry(f.id)[1], step[0]]) if not f.is_player else ("Special, %s!" % step[0]), not f.is_player)
 
 func _ult(f: Dictionary, foe: Dictionary) -> void:
 	if f.data < 100.0 or round_over: return
@@ -1175,6 +1202,7 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 	_sfx_fighter(f, "ult", -4.0); _sfx_named("ult", -10.0)
 	hud.center.text = "CHRONOS CONNECTION"
 	print("PORT ult ", f.id)
+	_speak("%s ult, Chronos Connection!" % _roster_entry(f.id)[1], true)
 	var d := absf(foe.root.position.x - f.root.position.x)
 	if d < 4.5:
 		_apply_hit(f, foe, 20.0, true)
@@ -1204,6 +1232,12 @@ func _end_round(player_won: bool, reason: String, draw := false) -> void:
 	hud.banner.text = winner + " WINS!"
 	hud.banner_bg.visible = true
 	print("PORT round_end won=", player_won, " score=", p1_rounds, "-", cpu_rounds)
+	if draw:
+		_speak("Draw. Round replayed.", true)
+	elif p1_rounds >= 2 or cpu_rounds >= 2:
+		_speak("%s. %s wins the match, %d to %d.%s" % [reason, winner, p1_rounds, cpu_rounds, " Press Enter for next rival." if game_mode == "Story" and player_won and story_stage < STORY_LADDER.size() - 1 else (" Story clear!" if game_mode == "Story" and player_won else " R restart, Escape select.")], true)
+	else:
+		_speak("%s. %s wins round %d. Score %d to %d." % [reason, winner, round_num, p1_rounds, cpu_rounds], true)
 	if draw:
 		hud.banner.text = "DRAW!"
 		hud.banner_sub.text = "%s — tied, round replayed" % reason
@@ -1235,6 +1269,45 @@ func _build_sfx() -> void:
 # tracks later. N mutes.
 func _build_bgm() -> void:
 	bgm = AudioStreamPlayer.new(); add_child(bgm)
+# ---------- speech / screen-reader announcements ----------
+# Web: window.ddAnnounce (injected by upload_web.py) -> speechSynthesis +
+# aria-live region, queued until first tap/key (mobile autoplay policy).
+# Desktop: DisplayServer TTS. T toggles speech, H reads status/help.
+func _speak(text: String, assertive := false) -> void:
+	if text == "": return
+	last_spoken = text
+	spoken_log.append(text)
+	if spoken_log.size() > 40: spoken_log.pop_front()
+	print("PORT_SPEAK ", text)
+	if test_mode or not speech_on: return
+	if OS.has_feature("web"):
+		var js := "window.ddAnnounce && window.ddAnnounce(%s, %s)" % [JSON.stringify(text), "true" if assertive else "false"]
+		JavaScriptBridge.eval(js)
+	elif DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+		var voices := DisplayServer.tts_get_voices_for_language("en")
+		if assertive: DisplayServer.tts_stop()
+		DisplayServer.tts_speak(text, voices[0] if voices.size() > 0 else "", 80, 1.0, 1.05)
+func _select_summary() -> String:
+	return "%s%s. Player 1 %s versus %s at %s. Q and E change your fighter, Z and X change opponent, brackets change arena, 1 story, 2 versus, Enter start fight. T speech on or off, H help." % [game_mode, ", two player" if two_player else "", _roster_entry(sel_p1)[1], _roster_entry(sel_cpu)[1], ARENAS[sel_arena][1]]
+func _status_readout() -> String:
+	if mode != "fight" or p1.is_empty():
+		return "Digital Delta select screen. " + _select_summary()
+	var gap: float = cpu.root.position.x - p1.root.position.x
+	var side := "to your right" if gap > 0.3 else ("to your left" if gap < -0.3 else "right next to you")
+	return "%s %d health, %d data. %s %d health, %d data, %.1f meters %s. Round %d, score %d to %d, %d seconds left. J light, K heavy, B block, C dodge, L special at 30 data, U ult at 100, P pause, R restart, Escape select." % [_roster_entry(sel_p1)[1], int(p1.hp), int(p1.data), _roster_entry(sel_cpu)[1], int(cpu.hp), int(cpu.data), absf(gap), side, round_num, p1_rounds, cpu_rounds, int(ceil(timer_left))]
+func _toggle_speech() -> void:
+	speech_on = not speech_on
+	if speech_on:
+		_speak("Speech on. " + (_select_summary() if mode == "select" else _status_readout()), true)
+	else:
+		# say it before going quiet
+		last_spoken = "Speech off. Press T to turn speech on."
+		print("PORT_SPEAK ", last_spoken)
+		if OS.has_feature("web") and not test_mode:
+			JavaScriptBridge.eval("window.ddAnnounce && window.ddAnnounce('Speech off. Press T to turn speech on.', true)")
+		elif not test_mode and DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+			var v := DisplayServer.tts_get_voices_for_language("en")
+			DisplayServer.tts_speak(last_spoken, v[0] if v.size() > 0 else "", 80, 1.0, 1.05)
 const BGM_FILES := {"menu": "menu_delta_glow_instrumental.mp3",
 	"arena": "arena_bought_grave_instrumental.mp3"}
 func _bgm_stream(kind: String) -> AudioStreamMP3:
@@ -1584,13 +1657,15 @@ func _physics_process(delta: float) -> void:
 		if mode == "select" and not test_mode:
 			if _pressed(KEY_1): _set_game_mode("Story")
 			if _pressed(KEY_2): _set_game_mode("Versus")
-			if _pressed(KEY_3): two_player = not two_player; _sfx_named("ui_2p", -9.0); _refresh_select()
+			if _pressed(KEY_3): two_player = not two_player; _sfx_named("ui_2p", -9.0); _refresh_select(); _speak("Two player on." if two_player else "Two player off, versus CPU.")
+			if _pressed(KEY_T): _toggle_speech()
+			if _pressed(KEY_H): _speak(_status_readout(), true)
 			if _pressed(KEY_Q): _cycle_pick(true, -1)
 			if _pressed(KEY_E): _cycle_pick(true, 1)
 			if _pressed(KEY_Z): _cycle_pick(false, -1)
 			if _pressed(KEY_X): _cycle_pick(false, 1)
-			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _refresh_select()
-			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _refresh_select()
+			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
+			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
 			if _pressed(KEY_ENTER): _start_fight()
 		return
 	p1.lock = maxf(0.0, p1.lock - delta)
@@ -1616,15 +1691,16 @@ func _physics_process(delta: float) -> void:
 	if not test_mode and not demo_mode:
 		# match-end / pause keys work even when round_over (playtest major bug)
 		if _pressed(KEY_R):
-			_sfx_named("ui_restart", -9.0)
+			_sfx_named("ui_restart", -9.0); _speak("Restarting match.", true)
 			p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false; _start_round()
 		if _pressed(KEY_ESCAPE):
 			_sfx_named("ui_back", -9.0); _stop_ambience()
-			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select(); _play_bgm("menu"); return
+			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select(); _play_bgm("menu"); _speak("Select screen. " + _select_summary(), true); return
 		if _pressed(KEY_P):
 			paused_game = not paused_game
 			_sfx_named("ui_pause" if paused_game else "ui_unpause", -9.0)
 			hud.center.text = "PAUSED — P resume" if paused_game else ""
+			_speak("Paused. P resume, H status, Escape select." if paused_game else "Resumed.", true)
 			if bgm: bgm.stream_paused = paused_game
 			if amb: amb.stream_paused = paused_game
 		if _pressed(KEY_N):
@@ -1634,6 +1710,9 @@ func _physics_process(delta: float) -> void:
 				bgm.play(); _play_ambience(ARENAS[sel_arena][0])
 			_sfx_named("ui_mute", -9.0)
 			print("PORT BGM muted=", bgm_muted)
+			_speak("Music and sound off. Speech still on, T toggles speech." if bgm_muted else "Music and sound on.")
+		if _pressed(KEY_T): _toggle_speech()
+		if _pressed(KEY_H): _speak(_status_readout(), true)
 		if paused_game: return
 		if match_over and _pressed(KEY_ENTER) and game_mode == "Story" \
 				and p1_rounds >= 2 and story_stage < STORY_LADDER.size() - 1:
@@ -1651,11 +1730,11 @@ func _physics_process(delta: float) -> void:
 		if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_LEFT): move = -1
 		if Input.is_joy_button_pressed(0, JOY_BUTTON_DPAD_RIGHT): move = 1
 		if _pressed(KEY_F9):
-			training_dummy = not training_dummy; _sfx_named("ui_dummy", -9.0)
+			training_dummy = not training_dummy; _sfx_named("ui_dummy", -9.0); _speak("Training dummy on." if training_dummy else "Training dummy off.")
 			print("PORT training dummy ", training_dummy)
 		if _pressed(KEY_V):
 			_build_arena((sel_arena + 1) % ARENAS.size())
-			_sfx_named("ui_arena_switch", -9.0); _play_ambience(ARENAS[sel_arena][0])
+			_sfx_named("ui_arena_switch", -9.0); _play_ambience(ARENAS[sel_arena][0]); _speak("Arena " + ARENAS[sel_arena][1])
 			_play_bgm("arena")
 		if p1.lock <= 0.0:
 			if _pressed(KEY_J) or Input.is_joy_button_pressed(0, JOY_BUTTON_X): _attack(p1, cpu, false)
@@ -1703,6 +1782,10 @@ func _physics_process(delta: float) -> void:
 		_play(p1, "idle" if speed < 0.12 else ("walk" if speed < 4.2 else "run"))
 	# waves
 	for w in waves.duplicate():
+		if w.def == p1 and not w.get("warned", false) and absf(w.area.position.x - p1.root.position.x) < 3.5:
+			w.warned = true
+			_sfx_named("timer_warn", -12.0, 1.4)
+			_speak("Incoming special, block with B or dodge with C!", true)
 		w.life -= delta
 		w.area.position.x += w.dir * 7.0 * delta
 		var hit_def: bool = w.def.hurt in w.area.get_overlapping_areas()
@@ -1746,14 +1829,16 @@ func _update_camera(delta: float) -> void:
 func _update_hud() -> void:
 	if p1.is_empty(): return
 	if not round_over and timer_left <= 10.0 and timer_left > 0.0 and not timer_warned:
-		timer_warned = true; _sfx_named("timer_warn", -9.0)
+		timer_warned = true; _sfx_named("timer_warn", -9.0); _speak("10 seconds left.", true)
 	for side in ["p1", "cpu"]:
 		var f: Dictionary = p1 if side == "p1" else cpu
 		if f.hp > 0.0 and f.hp <= 25.0 and not low_hp_warned[side]:
 			low_hp_warned[side] = true; _sfx_named("low_hp", -10.0)
+			_speak("%s low health, %d." % [_roster_entry(f.id)[1], int(f.hp)], side == "p1")
 		var tier := 2 if f.data >= 100.0 else (1 if f.data >= 30.0 else 0)
 		if tier > int(data_warned[side]):
 			_sfx_named("data_full" if tier == 2 else "data_ready", -11.0)
+			if side == "p1": _speak("Ult ready, press U." if tier == 2 else "Special ready, press L.")
 		data_warned[side] = tier
 	hud.p1_bar.size.x = 414.0 * p1.hp / 100.0
 	hud.cpu_bar.size.x = 414.0 * cpu.hp / 100.0
@@ -2134,6 +2219,20 @@ func _run_tests() -> void:
 		for kind in ["swing", "hit", "special", "ult"]:
 			if (str(r[0]).to_lower() + "_" + kind) in SFX_BANK: fighter_sfx += 1
 	_check("per-fighter sfx 25x4=100", fighter_sfx == 100)
+	# --- speech / screen-reader ---
+	spoken_log.clear(); speech_on = true
+	_speak("test announcement")
+	_check("speech logs announcement", last_spoken == "test announcement" and spoken_log.size() == 1)
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4; game_mode = "Versus"; mode = "select"
+	_check("select summary spoken-ready", _select_summary().contains("Erica") and _select_summary().contains("Simon") and _select_summary().contains("Burger Bell"))
+	sel_p1 = "Erica"; sel_cpu = "Simon"; _start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_check("fight start spoken", last_spoken.contains("versus") and last_spoken.contains("Fight"))
+	_check("status readout hp/distance", _status_readout().contains("health") and _status_readout().contains("meters"))
+	_toggle_speech()
+	_check("speech toggle off speaks once", not speech_on and last_spoken.contains("Speech off"))
+	_toggle_speech()
+	_check("speech toggle on", speech_on)
 	print("PORT_TEST DONE failures=", test_failures)
 	get_tree().quit(1 if test_failures > 0 else 0)
 

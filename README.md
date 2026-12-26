@@ -43,3 +43,12 @@ into the project root, then import once:
 Verify: `godot --headless --path . -s scripts/asset_check.gd`
 (47 GLBs) and `godot --headless --path . -s scripts/port_test.gd`.
 Missing assets print a clear MISSING ASSET message with the path.
+
+Accessibility (2026-12-26): spoken menus + TTS announcements (web:
+speechSynthesis + aria-live via window.ddAnnounce, queued until first
+tap/key; desktop: DisplayServer TTS). Select screen speaks matchup and
+controls, every pick/mode/arena, button focus; fight speaks round start,
+specials/ults, incoming-special warning, combo milestones, HP thresholds
+(75/50/25), low HP, DATA ready/ult ready, 10s timer, KO/win/draw/story.
+T toggles speech, H reads status (health/data/opponent distance+side/
+round/score/time) or select summary. N mute keeps speech on.
