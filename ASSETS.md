@@ -1,9 +1,9 @@
 # Asset manifest (not in repo)
 
-Binary assets are excluded from this code-only repo. Expected layout under `assets/`:
+Binary assets are excluded from this code-only repo. Expected layout under `assets/` (regenerated 2026-12-28; Simon staff removed — Simon is a fist fighter; portraits added for select screen):
 
 | Path | Bytes |
-|---|---|
+|---|---:|
 | assets/audio/arena_bought_grave_instrumental.mp3 | 4129689 |
 | assets/audio/menu_delta_glow_instrumental.mp3 | 1405640 |
 | assets/audio/sfx/amb_briefingroom.mp3 | 36615 |
@@ -254,9 +254,9 @@ Binary assets are excluded from this code-only repo. Expected layout under `asse
 | assets/port/fighters/Pink_Pink_BaseColor.jpg | 233255 |
 | assets/port/fighters/Ramon.glb | 4233560 |
 | assets/port/fighters/Ramon_Ramon_BaseColor.jpg | 250616 |
-| assets/port/fighters/Simon.glb | 5313168 |
+| assets/port/fighters/Simon.glb | 5856296 |
 | assets/port/fighters/Simon_Simon_BaseColor.jpg | 197890 |
-| assets/port/fighters/Thema.glb | 6145692 |
+| assets/port/fighters/Thema.glb | 7435780 |
 | assets/port/fighters/ThemaBase.glb | 4265044 |
 | assets/port/fighters/ThemaBase_ThemaBase_BaseColor.jpg | 297128 |
 | assets/port/fighters/Thema_Thema_BaseColor.jpg | 333616 |
@@ -287,12 +287,37 @@ Binary assets are excluded from this code-only repo. Expected layout under `asse
 | assets/port/weapons/RamonTablet.glb | 311288 |
 | assets/port/weapons/RamonTablet_wpn_ramon_tablet_d.jpg | 110288 |
 | assets/port/weapons/RamonTablet_wpn_ramon_tablet_n_gl.jpg | 50371 |
-| assets/port/weapons/SimonStaff.glb | 359004 |
-| assets/port/weapons/SimonStaff_wpn_simon_staff_d.jpg | 184921 |
-| assets/port/weapons/SimonStaff_wpn_simon_staff_n_gl.jpg | 69378 |
 | assets/port/weapons/ThemaBoard.glb | 105340 |
 | assets/port/weapons/ThemaBoard_wpn_thema_board_d.jpg | 97876 |
 | assets/port/weapons/ThemaBoard_wpn_thema_board_n_gl.jpg | 34634 |
 | assets/port/weapons/ThemaYellowBoard.glb | 421220 |
 | assets/port/weapons/ThemaYellowBoard_wpn_thema_yellow_board_d.jpg | 199417 |
 | assets/port/weapons/ThemaYellowBoard_wpn_thema_yellow_board_n_gl.jpg | 74158 |
+| assets/portraits/Chronos.jpg | 24176 |
+| assets/portraits/Damon.jpg | 21175 |
+| assets/portraits/Eric.jpg | 18861 |
+| assets/portraits/Erica.jpg | 17282 |
+| assets/portraits/EricaCombat.jpg | 23078 |
+| assets/portraits/Gina.jpg | 12000 |
+| assets/portraits/GinaPurple.jpg | 18360 |
+| assets/portraits/Gordan.jpg | 27905 |
+| assets/portraits/Jeremy.jpg | 10286 |
+| assets/portraits/JeremyData.jpg | 24199 |
+| assets/portraits/Lyon.jpg | 25450 |
+| assets/portraits/MaliceKing.jpg | 26030 |
+| assets/portraits/Milky.jpg | 24872 |
+| assets/portraits/Mobius.jpg | 31093 |
+| assets/portraits/Monica.jpg | 24470 |
+| assets/portraits/Nate.jpg | 14698 |
+| assets/portraits/NateBase.jpg | 9865 |
+| assets/portraits/Natrena.jpg | 27167 |
+| assets/portraits/Nefarious.jpg | 29555 |
+| assets/portraits/Oscur.jpg | 37406 |
+| assets/portraits/Pink.jpg | 30851 |
+| assets/portraits/Ramon.jpg | 22179 |
+| assets/portraits/Simon.jpg | 32787 |
+| assets/portraits/Thema.jpg | 20200 |
+| assets/portraits/ThemaBase.jpg | 24016 |
+
+Total: 314 files, 237463802 bytes. GLBs: 46 (25 fighters + 10 arenas + 11 weapons).
+Note: Erica/Gina/Milky textures import with process/size_limit=1024 (720p canvas) to keep the web package down; set in their .jpg.import files after download.

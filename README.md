@@ -6,9 +6,11 @@ backed up as `godot-digital-delta-fight-prePortPromote-20261223-1144`
 (+ matching .zip). Not published.
 
 Contents: 25-fighter roster, 10 arenas, 11 weapons (Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
-Delta Wave special (40 DATA, 3.5s cooldown), Chronos ult (100 DATA), pattern-reading
-AI (block/dodge chance grows per attack seen, dodges/jumps specials,
-jump-ins, whiff punish, baiting; --cpu-vs-cpu --seed=N runs both sides),
+Delta Wave special (40 DATA, 3.5s cooldown), per-fighter named ult (100 DATA,
+startup frames, blockable/dodgeable, half refund on whiff), pattern-reading
+AI (block/dodge chance grows per attack seen, dodges/jumps/crouches specials,
+jump-ins, whiff punish, baiting, throws vs blockers; story ladder ramps AI
+level 0-4 Milky->MaliceKing; --cpu-vs-cpu --seed=N runs both sides),
 F9 dummy toggle, rounds/timer.
 BGM instrumentals only: menu = Delta Glow instrumental, arena = Bought
 The Grave instrumental (N mute, also mutes SFX/ambience). Fresh Flow tracks later.
@@ -23,7 +25,7 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --path . -- --test   (131 PASS / 0 FAIL)
+Test: godot --headless --path . -- --test   (147 PASS / 0 FAIL, 3 runs 2026-12-28)
 Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
 6.93 s) play a windowed strike portion at capped speed (3.4x, seek past
 wind-up) inside snappy locks (light 0.45-0.68 s); repeated clips
@@ -37,10 +39,18 @@ double-KO draw, ult facing/half-refund, speech throttle, Gina gladius
 mount, Thema skin-tone vertex tint, Simon baked staff removed from mesh,
 web package 225.8->199.0 MB with cache headers on payloads.
 Controls: 1 Story / 2 Versus / 3 toggle 2P, Q/E cycle P1, Z/X cycle CPU,
-[ ] arena, Enter start/next rival, A/D move, Shift run, Space hop,
-J light chain, K heavy, L Delta Wave, U ult, C dodge, B block hold,
+[ ] arena, Enter start/next rival, A/D move (facing tracks foe), Shift run,
+Space jump, J light chain, K heavy, L Delta Wave, U ult, C dodge, B block hold,
+S crouch (ducks specials), F throw (beats block),
 P pause, N music mute, V cycle arena, F9 AI dummy, R restart, Esc back (works after match).
-Gamepad + touch buttons supported. 2P: arrows move, Up jump, ' dodge, Shift run, , light . heavy / special M ult, Down block.
+Round intro holds fighters/timer, then FIGHT. Block chip is 5% and cannot KO.
+Gamepad: stick/dpad move, X light, Y heavy, B dodge, A jump, LB block,
+RB special, LT ult, right-stick throw, dpad-down crouch (edge-triggered).
+Touch buttons auto-hide on desktop/keyboard, show on first touch, pin via
+select-screen TOUCH button; touch set includes run/crouch/throw/speech/help.
+Select screen has character-art portraits, bigger buttons, 2P/speech/help/touch row.
+2P: arrows move, Up jump, ' dodge, Shift run, , light . heavy / special M ult,
+N throw, ; crouch, Down block.
 
 Known limits: Unity-cast fingers are fused paddles (no finger wrap on
 weapons); Gina ponytail/jiggle/face unanimated; root travel baked in
@@ -53,7 +63,7 @@ manifest: https://pub-5dd541f9efed4aa7b146de102b1627df.r2.dev/manifest.json)
 into the project root, then import once:
 `godot --headless --import --path .`
 Verify: `godot --headless --path . -s scripts/asset_check.gd`
-(47 GLBs) and `godot --headless --path . -s scripts/port_test.gd`.
+(46 GLBs) and `godot --headless --path . -s scripts/port_test.gd`.
 Missing assets print a clear MISSING ASSET message with the path.
 
 Accessibility (2026-12-26): spoken menus + TTS announcements (web:
@@ -64,3 +74,22 @@ specials/ults, incoming-special warning, combo milestones, HP thresholds
 (75/50/25), low HP, DATA ready/ult ready, 10s timer, KO/win/draw/story.
 T toggles speech, H reads status (health/data/opponent distance+side/
 round/score/time) or select summary. N mute keeps speech on.
+
+Second playtest fix pass (2026-12-28 evening, Gabriel "Fix all errors"):
+AI special stall fixed (gate was 30 DATA vs 40 cost), flaky whiff-punish
+test fixed, desktop TTS silent without voices, ObjectDB exit leaks cleaned.
+Balance: HP x1.55 (rounds ~15s -> longer, timer matters), DATA gain up
+(light 6/heavy 9/taken 3/whiff 2 + 0.35/s trickle), AI saves for ult past
+85 DATA, ult 20 dmg with startup. Defense: queued pattern-read plans,
+smaller hit spheres/shorter lunges (real whiffs), mistimed AI swings,
+jump clears waves, crouch ducks waves, throw beats block, equal dodge,
+combo counter both sides, CPU bars drain toward center. Visual: 3/4 facing
+yaw, Erica warm tint, Thema gold sheen, Simon standing guard idle, guard
+poses + guard bubble, bigger Gina gladius + Jeremy boombox, arena
+foreground cull/backdrops/indoor backgrounds, Briefing exposure down.
+Web: Erica/Gina/Milky textures capped 1024 (first load ~186MB -> ~176MB wire;
+still one big pck, split/lazy-load is future work), payload cache headers
+shortened (html/js/wasm no-cache, pck 5 min) so returning players get fresh builds.
+CPU evidence: Thema vs Gina seed3 97.6s/3 rounds, specials fired 4/4 attempts
+(no stall), 10 ults; Erica vs Simon 112.2s, hit rate ~71%; story Erica CPU
+beat Milky 2-0, lost MaliceKing 0-2 (ramp works).
