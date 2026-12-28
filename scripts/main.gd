@@ -1611,7 +1611,7 @@ func _build_hud() -> void:
 		l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 		l.add_theme_constant_override("outline_size", 8)
 	hud.help = _label(layer, Vector2(20, 648), 15,
-		"A/D move  L-Shift run  Space jump  J combo  K heavy  B block  C dodge  S crouch  F throw  L special(30)  U ult(100)\nP pause  N music  T speech  H status  F9 dummy  V arena  R restart  Esc select  |  Pad: Start pause, Back select, dpad-up speech, L-stick mute; match end A next X rematch B select  |  2P: arrows, , . / M ult, 0 throw, ; crouch, ' dodge, R-Shift run, Down block")
+		"A/D move  L-Shift run  Space jump  J combo  K heavy  B block  C dodge  S crouch  F throw  L special(30)  U ult(100)\nP pause  N music  T speech  H status  F9 dummy  V arena  R restart  Esc select  |  Pad: Start pause, Back select, up speech, L-stick mute, A/X/B match end  |  2P: arrows, , . / M ult, 0 throw, ; crouch, ' dodge, Down block")
 	_set_touch_visible(DisplayServer.is_touchscreen_available() and not test_mode and not demo_mode)
 	hud.help.size = Vector2(1240, 44)
 	hud.help.add_theme_color_override("font_outline_color", Color(0, 0, 0))
