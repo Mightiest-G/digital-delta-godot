@@ -25,7 +25,7 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --headless --path . -- --test   (156 PASS / 0 FAIL, 3 runs 2026-12-28 round 3)
+Test: godot --headless --path . -- --test   (179 PASS / 0 FAIL, 2026-12-28 round 4)
 Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
 6.93 s) play a windowed strike portion at capped speed (3.4x, seek past
 wind-up) inside snappy locks (light 0.45-0.68 s); repeated clips
@@ -120,3 +120,31 @@ Story mid-ladder softened: brain levels 0,1,1,3,3; Damon/MaliceKing
 stats trimmed. CPU evidence: Erica/Simon s1 66.1 s 0-2, 2 ults/4 specials,
 identical on repeat; Thema/Gina s3 2-0, 2 ults/4 specials; story Erica
 beat Milky 2-0, lost Damon/MaliceKing 0-2 (bosses still walls for CPU).
+
+Fourth playtest fix pass (2026-12-28 evening, Gabriel "Fix all errors"):
+Pad/touch dead-ends closed: pad Start pause / Back select / dpad-up
+speech / L-stick mute in-fight, pause-menu X restart B back Y speech
+LB mute, match-end A next X rematch B select plus on-screen NEXT /
+REMATCH / SELECT buttons; touch BACK/MUTE added, touch set shrunk to
+88x62 at 45% in edge clusters, select targets enlarged (38px rows).
+Balance: HP scale 1.55->1.22 (CPU matches 46-82 s, was avg 83), ult
+20->30 dmg, Erica chain 18.5->27.5 total + dmg 1.08, Pink/Nefarious
+trimmed, Nefarious brain 3->2, DATA gain up so ults stay ~1-2/match
+(story CPU: Nefarious 2-0 win, Pink close 1-2). Mechanics: ult/throw
+facing+height checks, no air throws, crouch ducks lower (0.62) and
+takes 20% less (was +15%), mid-air jump tap no longer queues a
+rejump, input buffer outlives the swing, N mute works in 2P, speech
+plain whole numbers, legacy block/hit/special SFX wired, SFX pool
+16->32 round-robin steal, exit cleanup frees HUD/select/camera.
+Visual: camera closer/lower + floor-foreground clip (bottom slab),
+solid set dressing in all 10 arenas (Burger counter/menus/stools,
+Warehouse crates/shelves/data strips, Classroom solid desks +
+blackboard, crystals/pillars/hedges/benches/planters), Mali floor
+exposure pulled down, Erica/EricaCombat portrait legs repainted warm
+golden brown, Gina white gi (portrait + texture; white-gi canon),
+Erica face yaw further toward camera, Simon bigger + upright idle
+window + green headband, Gina gladius enlarged/raised, MaliceKing
+standing Hit1 idle + raised/bigger throne sculpt, apes differentiated
+(Milky warm + cream cuffs, Simon blue-grey + headband, Mobius violet
++ shoulder orbs, scale ladder), Oscur scaled up, Chronos shard
+triangles filtered + gold clock ring.
