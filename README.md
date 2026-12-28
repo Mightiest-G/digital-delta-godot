@@ -6,7 +6,7 @@ backed up as `godot-digital-delta-fight-prePortPromote-20261223-1144`
 (+ matching .zip). Not published.
 
 Contents: 25-fighter roster, 10 arenas, 11 weapons (Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
-Delta Wave special (30 DATA, 2s cooldown), Chronos ult (100 DATA), pattern-reading
+Delta Wave special (40 DATA, 3.5s cooldown), Chronos ult (100 DATA), pattern-reading
 AI (block/dodge chance grows per attack seen, dodges/jumps specials,
 jump-ins, whiff punish, baiting; --cpu-vs-cpu --seed=N runs both sides),
 F9 dummy toggle, rounds/timer.
@@ -23,19 +23,24 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --path . -- --test   (111 PASS / 0 FAIL)
+Test: godot --path . -- --test   (131 PASS / 0 FAIL)
 Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
-6.93 s) play at speed_scale = clip_length / move lock (cap 6x, lock
-stretches when the cap binds) so full clips play instead of the first
-8-20%; repeated clips force-restart; walk/run speed-matched to move
-speed; winner plays a finisher win pose then idle; per-clip grounding
-offsets ease instead of popping; web preload warms only the selected
-matchup (single-thread export froze warming all 25 fighters).
+6.93 s) play a windowed strike portion at capped speed (3.4x, seek past
+wind-up) inside snappy locks (light 0.45-0.68 s); repeated clips
+force-restart; walk/run speed-matched; winner win pose; per-clip
+grounding from skinned-mesh probe; web preload warms only the selected
+matchup. Playtest fix pass (2026-12-28): real pause (tree freeze),
+full touch controls + match-end NEXT, input flush/buffer, story ladder
+reset after clear, AI chain continuation + immediate block reads +
+strike startup frames, per-fighter HP/speed/damage/reach stats, pushbox,
+double-KO draw, ult facing/half-refund, speech throttle, Gina gladius
+mount, Thema skin-tone vertex tint, Simon baked staff removed from mesh,
+web package 225.8->199.0 MB with cache headers on payloads.
 Controls: 1 Story / 2 Versus / 3 toggle 2P, Q/E cycle P1, Z/X cycle CPU,
 [ ] arena, Enter start/next rival, A/D move, Shift run, Space hop,
 J light chain, K heavy, L Delta Wave, U ult, C dodge, B block hold,
 P pause, N music mute, V cycle arena, F9 AI dummy, R restart, Esc back (works after match).
-Gamepad + touch buttons supported. 2P: arrows move, , light . heavy / special M ult, Down block.
+Gamepad + touch buttons supported. 2P: arrows move, Up jump, ' dodge, Shift run, , light . heavy / special M ult, Down block.
 
 Known limits: Unity-cast fingers are fused paddles (no finger wrap on
 weapons); Gina ponytail/jiggle/face unanimated; root travel baked in

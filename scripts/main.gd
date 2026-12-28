@@ -43,7 +43,7 @@ const ARENA_CAM := {
  "OakTreePark":[1.08,1.8,1.55,62.0,8.5,-2.0],"DigitalWarehouse":[1.12,1.9,1.6,64.0,8.5,-7.0],
  "BurgerBell":[1.12,1.85,1.45,60.0,8.0,-9.0],"SchoolCourtyard":[1.08,1.75,1.55,62.0,8.5,-3.0],
  "RoarHandDojo":[0.92,1.6,1.45,58.0,7.0,-4.0],"MaliCavern":[1.18,2.15,1.45,62.0,8.0,-7.0],
- "EclipseSky":[1.42,2.45,1.55,66.0,9.0,-19.0],"BriefingRoom":[0.9,1.6,1.45,58.0,6.5,-5.0]}
+ "EclipseSky":[1.22,2.30,1.70,62.0,9.0,-19.0],"BriefingRoom":[0.9,1.6,1.45,58.0,6.5,-5.0]}
 # Per-weapon fit: bone, world longest m, rotation deg (bone-local), offset m.
 # Weapon GLBs run long-axis -Z from grip at origin (board centered, yellow
 # board +Y). Unity WeaponMount: hand +Y wrist->fingers, grip 5cm along +Y,
@@ -151,6 +151,26 @@ const SHARED_GROUND_DROP := {"EricaCombat":0.291,"Jeremy":0.377,"GinaPurple":0.7
  "Mobius":0.678,"Nefarious":0.797,"Simon":0.520,"Gordan":0.448,"Eric":0.719,
  "Monica":0.749,"Natrena":0.709,"Oscur":0.719,"Chronos":0.669,"MaliceKing":0.779,
  "JeremyData":0.716,"ThemaBase":0.625,"NateBase":0.672}
+# Per-fighter balance: [max_hp, speed_mul, dmg_mul, reach_mul]. Tanks are
+# slow, lightweights fast; Erica stays the 100/1.0 baseline.
+const FIGHTER_STATS := {
+ "Erica":[100,1.0,1.0,1.0],"EricaCombat":[102,1.02,1.05,1.05],
+ "Jeremy":[98,1.05,0.95,0.95],"Gina":[92,1.12,0.95,0.92],
+ "GinaPurple":[94,1.10,1.0,0.92],"Thema":[95,1.15,0.95,0.95],
+ "Nate":[112,0.94,1.08,0.98],"Milky":[90,1.14,0.92,0.90],
+ "Ramon":[96,1.06,0.95,1.0],"Lyon":[100,1.03,1.0,1.12],
+ "Pink":[93,1.10,0.95,1.15],"Damon":[108,0.92,1.05,1.0],
+ "Mobius":[100,1.04,1.0,1.02],"Nefarious":[104,1.0,1.05,1.05],
+ "Simon":[118,0.90,1.12,1.02],"Gordan":[110,0.95,1.10,0.95],
+ "Eric":[106,0.97,1.05,0.97],"Monica":[100,1.0,1.0,1.0],
+ "Natrena":[94,1.09,0.97,1.0],"Oscur":[88,1.18,0.92,0.95],
+ "Chronos":[106,0.96,1.05,1.0],"MaliceKing":[122,0.88,1.15,1.10],
+ "JeremyData":[98,1.06,1.0,0.97],"ThemaBase":[95,1.13,0.95,0.95],
+ "NateBase":[110,0.95,1.05,0.98]}
+const SPECIAL_COST := 40.0
+const SPECIAL_CD := 3.5
+func _stats(id: String) -> Array:
+	return FIGHTER_STATS.get(id, [100, 1.0, 1.0, 1.0])
 var mode := "select"  # select | fight
 var game_mode := "Versus"  # Story | Versus
 var sel_p1 := "Erica"
@@ -199,6 +219,7 @@ var waves: Array = []
 var paused_game := false
 var two_player := false
 var story_stage := 0
+var story_cleared := false
 var prev_keys := {}
 var queued_keys := {}
 var sfx: AudioStreamPlayer
@@ -217,6 +238,7 @@ var fight_gen := 0  # bumped on every fight/round restart; async guards capture 
 var _preload_requested := {}  # threaded-load paths already requested this session
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS  # pause menu keys keep working
 	rng.randomize()
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
@@ -234,7 +256,8 @@ func _ready() -> void:
 	_build_bgm()
 	if not cpu_vs_cpu and not test_mode and not demo_mode:
 		_preload_matchup()  # selected fighters/arena only (see _preload_matchup)
-	arena_root = Node3D.new(); add_child(arena_root)
+	arena_root = Node3D.new(); arena_root.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(arena_root)
 	camera = Camera3D.new(); camera.position = Vector3(0, 1.55, 5.5); camera.near = 2.8  # clip arena foreground (desks/rubble) between camera and fighters
 	add_child(camera)
 	camera.look_at(Vector3(0, 1.45, 0))
@@ -598,7 +621,9 @@ func _ground_fighter(f: Dictionary) -> void:
 			" idle_min_y=", snappedf(min_y, 0.01), " idle_drop=", snappedf(f.idle_drop, 0.01))
 
 func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
-	var root := CharacterBody3D.new(); root.position = pos; add_child(root)
+	var root := CharacterBody3D.new(); root.position = pos
+	root.process_mode = Node.PROCESS_MODE_PAUSABLE  # anims freeze on pause
+	add_child(root)
 	var cap_shape := CollisionShape3D.new(); var cap := CapsuleShape3D.new()
 	cap.radius = 0.35; cap.height = 1.6; cap_shape.shape = cap
 	cap_shape.position = Vector3(0, 0.85, 0); root.add_child(cap_shape)
@@ -619,7 +644,7 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	# hurt volume (Unity HurtVolume r=0.35, scaled to display size)
 	var hurt := Area3D.new(); hurt.collision_layer = 2; hurt.collision_mask = 0
 	hurt.monitoring = false
-	var hs := CollisionShape3D.new(); var sph := SphereShape3D.new(); sph.radius = 0.62
+	var hs := CollisionShape3D.new(); var sph := SphereShape3D.new(); sph.radius = 0.55
 	hs.shape = sph; hs.position = Vector3(0, 1.45, 0); hurt.add_child(hs); root.add_child(hurt)
 	# hit volume (Unity HitVolume), enabled only during strike active frames
 	var hit := Area3D.new(); hit.collision_layer = 4; hit.collision_mask = 2
@@ -628,8 +653,10 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	hts.shape = hsph; hts.position = Vector3(0, 1.5, 1.15)  # local +Z = facing dir (root profile-rotated); hts.disabled = true
 	hit.add_child(hts); root.add_child(hit)
 	# No floating Label3D name (Visual Mastery): names live in the HUD.
+	var st := _stats(id)
 	var f := {"id": id, "root": root, "model": model, "anim": anim, "map": _anim_map(id),
-		"hp": 100.0, "data": 0.0, "facing": 1.0 if is_player else -1.0,
+		"hp": float(st[0]), "max_hp": float(st[0]), "speed_mul": float(st[1]),
+		"dmg_mul": float(st[2]), "reach_mul": float(st[3]), "data": 0.0, "facing": 1.0 if is_player else -1.0,
 		"state": "Idle", "lock": 0.0, "hurt": hurt, "hit": hit, "hit_shape": hts,
 		"chain": 0, "chain_timer": 0.0, "last_move": "", "vy": 0.0, "special_cd": 0.0,
 		"is_player": is_player, "ground_drop": 0.0, "idle_drop": 0.0, "weapon": null, "weapons": [], "board": {}, "board_state": "",
@@ -659,7 +686,9 @@ func _mount_weapon(f: Dictionary) -> void:
 	# skinned EnergyBlade (no mount), Gina gladius is combo-only in Unity.
 	var mounts: Array = []
 	match f.id:
-		"Erica", "Gina", "Milky": return
+		"Erica", "Milky": return
+		"Gina", "GinaPurple":
+			_mount_gladius(f); return
 		"Ramon": mounts = ["RamonMouse", "RamonTablet"]
 		_:
 			var w0: String = _roster_entry(f.id)[3]
@@ -712,6 +741,40 @@ func _mount_weapon(f: Dictionary) -> void:
 				"pos": ba.position + ba.size * 0.5,
 				"dir": Vector3(f.facing, 0, 0), "roll": 0.0, "init": false}
 
+
+func _mount_gladius(f: Dictionary) -> void:
+	var skel := _find_skeleton(f.model)
+	if not skel: return
+	var bone := -1
+	for i in skel.get_bone_count():
+		if skel.get_bone_name(i).ends_with("RightHand"): bone = i; break
+	if bone < 0: return
+	var attach := BoneAttachment3D.new()
+	attach.bone_name = skel.get_bone_name(bone)
+	skel.add_child(attach)
+	var g := Node3D.new(); attach.add_child(g)
+	var steel := _mat(Color(0.82, 0.85, 0.90)); steel.metallic = 0.85; steel.roughness = 0.3
+	var bronze := _mat(Color(0.72, 0.52, 0.22)); bronze.metallic = 0.7; bronze.roughness = 0.4
+	var grip_m := _mat(Color(0.30, 0.18, 0.10))
+	# Blade along bone-local +Y (wrist->fingers), gladius: wide, short, pointed.
+	var blade := MeshInstance3D.new(); var bm := BoxMesh.new()
+	bm.size = Vector3(0.055, 0.42, 0.012); bm.material = steel
+	blade.mesh = bm; blade.position = Vector3(0, 0.30, 0); g.add_child(blade)
+	var tip := MeshInstance3D.new(); var tm := PrismMesh.new()
+	tm.size = Vector3(0.055, 0.10, 0.012); tm.material = steel
+	tip.mesh = tm; tip.position = Vector3(0, 0.56, 0); tip.rotation_degrees = Vector3(0, 0, 0)
+	g.add_child(tip)
+	var guard := MeshInstance3D.new(); var gm2 := BoxMesh.new()
+	gm2.size = Vector3(0.13, 0.025, 0.035); gm2.material = bronze
+	guard.mesh = gm2; guard.position = Vector3(0, 0.085, 0); g.add_child(guard)
+	var grip := MeshInstance3D.new(); var grm := CylinderMesh.new()
+	grm.top_radius = 0.016; grm.bottom_radius = 0.016; grm.height = 0.11; grm.material = grip_m
+	grip.mesh = grm; grip.position = Vector3(0, 0.02, 0); g.add_child(grip)
+	var pommel := MeshInstance3D.new(); var pm := SphereMesh.new()
+	pm.radius = 0.028; pm.height = 0.056; pm.material = bronze
+	pommel.mesh = pm; pommel.position = Vector3(0, -0.045, 0); g.add_child(pommel)
+	f.weapon = g; f.weapons.append(g)
+	print("PORT weapon GinaGladius (procedural) -> ", f.id, " RightHand")
 
 func _bone_world(f: Dictionary, bn: String) -> Vector3:
 	var b: Dictionary = f.board
@@ -798,6 +861,10 @@ func _update_board(f: Dictionary, delta: float, snap := false) -> void:
 	w.global_transform = Transform3D(scaled, pos - scaled * (b.center_local as Vector3))
 
 func _process(delta: float) -> void:
+	if pending_speech != "" and Time.get_ticks_msec() / 1000.0 - last_speech_at >= 1.4:
+		var t := pending_speech; pending_speech = ""
+		_speak(t)
+	if paused_game: return
 	# Grounding smoothing: per-clip ground offsets differ by up to ~0.8 m
 	# (idle_drop vs shared-bank drop); snapping model.position.y on every
 	# clip change popped fighters up/down. _apply_ground now only sets a
@@ -843,11 +910,44 @@ const MESHY_CLIPS := ["Idle","VolumeClick","ShortSonicJab","BarrierRaise","BassU
 	"RailUpper","ShieldSpin","CometSlam","KnuckleCock","Jab","Cross",
 	"BlasterShot","SpikeGuard","MagmaUpper"]
 
+# Per-clip grounding from skinned-mesh minimum Y probe (2026-12-28):
+# drop = mesh min Y at display scale, so the lowest point touches ground.
+# Locomotion/defense clips only; chain clips keep the foot-measured tables
+# below (blade tips dip under the floor mid-swing and must not lift feet).
+const CLIP_DROP := {
+ "Erica":{"Walking":0.017, "Running":-0.011, "Block":-0.069, "Dodge_Slash":-0.03, "Hurt_Pierce":-0.204},
+ "EricaCombat":{"Walk":-0.125, "RunForward":-0.13, "StrafeRight":0.005, "HitStun":0.286},
+ "Jeremy":{"Walk":-0.008, "RunForward":-0.012, "Block":-0.002, "Dodge":-0.017, "Hurt":-0.01},
+ "Gina":{"Walk":-0.071, "Run":-0.024, "Block":-0.185, "Dodge":-0.239, "Hurt":-0.126},
+ "GinaPurple":{"Walk":0.455, "RunForward":0.449, "StrafeRight":0.417, "HitStun":0.687},
+ "Thema":{"Walk":0.015, "RunForward":0.018, "Block":0.014, "Dodge":-0.001, "Hurt":-0.026},
+ "Nate":{"Walk":0.029, "RunForward":-0.048, "Block":0.041, "Dodge":0.021, "Hurt":0.032},
+ "Milky":{"KnuckleWalk":-0.231, "KnuckleRun":-0.35, "Block":0.016, "Dodge":-0.238, "Hurt":-0.264},
+ "Ramon":{"Walk":0.365, "RunForward":0.323, "TabletShield":-0.007, "StrafeRight":0.374, "HitStun":0.569},
+ "Lyon":{"Walk":0.38, "RunForward":0.344, "IceGuard":0.012, "StrafeRight":0.382, "HitStun":0.568},
+ "Pink":{"Walk":0.039, "RunForward":-0.01, "Block":0.082, "Dodge":0.086, "Hurt":-0.008},
+ "Damon":{"Walk":-0.018, "RunForward":0.329, "PetrifyGuard":-0.004, "StrafeRight":0.39, "HitStun":0.576},
+ "Mobius":{"Walk":0.306, "RunForward":0.282, "LoopShield":0.054, "StrafeRight":0.348, "HitStun":0.468},
+ "Nefarious":{"Walk":0.367, "RunForward":0.379, "ShadowShield":-0.044, "StrafeRight":0.442, "HitStun":0.661},
+ "Simon":{"Walk":-0.35, "RunForward":-0.196, "Block":-0.007, "Dodge":-0.35, "Hurt":-0.029},
+ "Gordan":{"Walk":0.269, "RunForward":0.291, "ClinchGuard":0.091, "StrafeRight":0.237, "HitStun":0.351},
+ "Eric":{"Walk":0.409, "RunForward":0.391, "BearGuard":-0.027, "StrafeRight":0.416, "HitStun":0.615},
+ "Monica":{"Walk":0.397, "RunForward":0.38, "MomGuard":-0.007, "StrafeRight":0.403, "HitStun":0.603},
+ "Natrena":{"Walk":0.371, "RunForward":0.35, "EnergyGuard":-0.034, "StrafeRight":0.413, "HitStun":0.602},
+ "Oscur":{"Walk":0.586, "RunForward":0.572, "CrouchGuard":-0.022, "StrafeRight":0.446, "HitStun":0.809},
+ "Chronos":{"Walk":0.372, "RunForward":0.367, "StaticShield":0.037, "StrafeRight":0.45, "HitStun":0.579},
+ "MaliceKing":{"Walk":0.015, "RunForward":-0.125, "StrafeRight":0.397, "HitStun":0.419},
+ "JeremyData":{"Walk":0.489, "RunForward":0.285, "StrafeRight":0.541, "HitStun":0.775},
+ "ThemaBase":{"Walk":0.407, "RunForward":0.395, "StrafeRight":0.366, "HitStun":0.514},
+ "NateBase":{"Walk":0.309, "RunForward":0.303, "StrafeRight":0.365, "HitStun":0.512},
+}
 func _apply_ground(f: Dictionary, clip: String) -> void:
 	# Sets the grounding TARGET only; _process eases model.position.y to
 	# it so clip changes do not pop the fighter up/down by up to ~0.8 m.
 	if not f.model: return
-	if VARIANT_DROP.has(f.id) and VARIANT_DROP[f.id].has(clip):
+	if CLIP_DROP.has(f.id) and CLIP_DROP[f.id].has(clip):
+		f.ground_target = -float(CLIP_DROP[f.id][clip])
+	elif VARIANT_DROP.has(f.id) and VARIANT_DROP[f.id].has(clip):
 		f.ground_target = -float(VARIANT_DROP[f.id][clip])
 	elif SQUAD_FAMILY_DROP.has(f.id) and SQUAD_FAMILY_DROP[f.id].has(clip):
 		f.ground_target = -float(SQUAD_FAMILY_DROP[f.id][clip])
@@ -876,7 +976,7 @@ func _apply_ground(f: Dictionary, clip: String) -> void:
 # return value to f.lock. Looping clips (idle/walk/run) pass duration 0:
 # idle plays at 1x, walk/run scale to the actual move speed so feet do
 # not slide (stride = metres per cycle at display scale).
-const ANIM_SPEED_CAP := 6.0
+const ANIM_SPEED_CAP := 3.4
 const ANIM_SPEED_MIN := 0.6
 const WALK_STRIDE_M := 2.4
 const RUN_STRIDE_M := 4.8
@@ -901,7 +1001,10 @@ func _play_clip(f: Dictionary, clip: String, blend: float, duration: float,
 		eff = duration  # block-as-idle fighters: stun lock, idle at 1x
 		ap.speed_scale = 1.0
 	elif duration > 0.0:
-		eff = maxf(duration, clen / ANIM_SPEED_CAP)
+		# Snappy lock, meaningful clip window: play at capped speed and
+		# seek past the wind-up so the strike portion shows inside the
+		# lock instead of stretching the lock to fit a ~3-7 s clip.
+		eff = duration
 		ap.speed_scale = clampf(clen / eff, ANIM_SPEED_MIN, ANIM_SPEED_CAP)
 	elif key in ["walk", "run"]:
 		ap.speed_scale = _loco_speed(f, key, move_speed)
@@ -913,6 +1016,8 @@ func _play_clip(f: Dictionary, clip: String, blend: float, duration: float,
 	if ap.current_animation == clip:
 		ap.stop()  # same clip re-triggered: play() alone would not restart it
 	ap.play(clip, blend)
+	if duration > 0.0 and clen > eff * ANIM_SPEED_CAP:
+		ap.seek((clen - eff * ANIM_SPEED_CAP) * 0.30, true)
 	f.anim_key = key
 	return eff
 
@@ -972,23 +1077,96 @@ func _build_hud() -> void:
 	hud.banner_sub.add_theme_constant_override("outline_size", 8)
 	hud.combo = _label(layer, Vector2(1080, 140), 36, "")
 	hud.move = _label(layer, Vector2(30, 146), 26, "")
-	for spec in [["<",30,600,"left"],[" >",110,600,"right"],["J",1030,600,"light"],["K",1110,600,"heavy"],["B",1190,600,"block"]]:
-		var tb := Button.new(); tb.text = spec[0]; tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(64, 56)
-		tb.modulate.a = 0.55; layer.add_child(tb)
+	# Full touch set, sized for thumbs (110x84 canvas px; portrait phones
+	# letterbox the 1280x720 canvas, so small buttons were ~8px physical).
+	hud.touch_btns = {}
+	for spec in [["LEFT",16,520,"left"],["RIGHT",140,520,"right"],
+			["JUMP",16,416,"jump"],["DODGE",140,416,"dodge"],
+			["LIGHT",760,520,"light"],["HEAVY",884,520,"heavy"],
+			["BLOCK",1008,520,"block"],["SPECIAL",1132,520,"special"],
+			["ULT",1132,416,"ult"],["PAUSE",1132,120,"pause"],
+			["RESTART",1008,120,"restart"]]:
+		var tb := Button.new(); tb.text = spec[0]
+		tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(112, 84)
+		tb.add_theme_font_size_override("font_size", 19)
+		tb.modulate.a = 0.62; tb.focus_mode = Control.FOCUS_NONE
+		layer.add_child(tb)
+		hud.touch_btns[spec[3]] = tb
 		var act: String = spec[3]
 		tb.button_down.connect(func() -> void: _touch(act, true))
 		tb.button_up.connect(func() -> void: _touch(act, false))
-	hud.help = _label(layer, Vector2(30, 672), 16,
-		"A/D move Shift run Space hop J combo K heavy B block C dodge L special(30) U Chronos(100) P pause N music T speech H status F9 dummy V arena R restart Esc select | 2P: arrows + , . / M")
+	# Match-end advance (story next rival / restart) — touch had no way out.
+	hud.next_btn = Button.new(); hud.next_btn.text = "NEXT"
+	hud.next_btn.position = Vector2(520, 440); hud.next_btn.size = Vector2(240, 72)
+	hud.next_btn.add_theme_font_size_override("font_size", 26)
+	hud.next_btn.visible = false; hud.next_btn.focus_mode = Control.FOCUS_NONE
+	hud.next_btn.pressed.connect(_touch_next)
+	layer.add_child(hud.next_btn)
+	for l in [hud.p1_name, hud.cpu_name, hud.timer, hud.rounds, hud.combo, hud.move]:
+		l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+		l.add_theme_constant_override("outline_size", 8)
+	hud.help = _label(layer, Vector2(20, 648), 15,
+		"A/D move  Shift run  Space jump  J combo  K heavy  B block  C dodge  L special(40)  U ult(100)\nP pause  N music  T speech  H status  F9 dummy  V arena  R restart  Esc select  |  2P: arrows, , . / M, ' dodge, Shift run")
+	hud.help.size = Vector2(1240, 44)
+	hud.help.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+	hud.help.add_theme_constant_override("outline_size", 6)
 
 var touch_held := {}
+func _touch_next() -> void:
+	if not match_over: return
+	_flush_input()
+	if game_mode == "Story" and p1_rounds >= 2:
+		_sfx_named("story_next", -7.0)
+		if story_stage < STORY_LADDER.size() - 1: story_stage += 1
+		else: story_stage = 0; story_cleared = false
+		_start_fight()
+	else:
+		p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false
+		_start_round()
 func _touch(act: String, down: bool) -> void:
 	touch_held[act] = down
-	if down and mode == "fight" and not round_over and p1.lock <= 0.0:
-		if act == "light": _attack(p1, cpu, false)
-		elif act == "heavy": _attack(p1, cpu, true)
-		elif act == "block": p1.state = "BlockHold"; _play(p1, "block", 0.07, 0.45, true)
-	if not down and act == "block" and p1.state == "BlockHold": p1.state = "Idle"
+	if mode != "fight" or p1.is_empty(): return
+	if down and act == "pause":
+		_toggle_pause(); return
+	if paused_game: return
+	if down and act == "restart":
+		_sfx_named("ui_restart", -9.0); _speak("Restarting match.", true)
+		p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false
+		_start_round(); return
+	if round_over: return
+	if down:
+		if act in ["light", "heavy", "special", "ult", "dodge", "jump"] and p1.lock > 0.0:
+			_buffer(act)  # input buffer: tap during a swing still counts
+			return
+		_touch_action(act)
+	if not down and act == "block" and p1.state == "BlockHold" \
+			and not Input.is_physical_key_pressed(KEY_B):
+		p1.state = "Idle"
+func _touch_action(act: String) -> void:
+	match act:
+		"light": _attack(p1, cpu, false)
+		"heavy": _attack(p1, cpu, true)
+		"special": _delta_wave(p1, cpu)
+		"ult": _ult(p1, cpu)
+		"dodge":
+			p1.state = "Dodge"
+			p1.lock = _play(p1, "dodge", 0.07, 0.55, true); _sfx_pool("dodge", 3, -11.0)
+			p1.root.velocity.x = -p1.facing * 6.0
+		"jump":
+			if p1.root.is_on_floor():
+				p1.root.velocity.y = 6.8; p1.state = "Jump"; p1.lock = 0.25
+				_play(p1, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
+		"block":
+			p1.state = "BlockHold"; _play(p1, "block", 0.07, 0.45, true)
+func _toggle_pause() -> void:
+	paused_game = not paused_game
+	get_tree().paused = paused_game  # freezes anims, timers, physics bodies
+	_sfx_named("ui_pause" if paused_game else "ui_unpause", -9.0)
+	hud.center.text = "PAUSED — P resume" if paused_game else ""
+	_speak("Paused. P resume, H status, Escape select." if paused_game else "Resumed.", true)
+	if bgm: bgm.stream_paused = paused_game
+	if amb: amb.stream_paused = paused_game
+	_flush_input()
 func _build_select() -> void:
 	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
 	var bg := ColorRect.new(); bg.size = Vector2(1280, 720)
@@ -1002,7 +1180,7 @@ func _build_select() -> void:
 	var subtitle := _label(select_layer, Vector2(0, 72), 22, "Data Clash — Godot port")
 	subtitle.size = Vector2(1280, 28)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var story_btn := Button.new(); story_btn.text = "STORY (Erica/Jeremy vs Milky)"
+	var story_btn := Button.new(); story_btn.text = "STORY (Erica/Jeremy ladder)"
 	story_btn.position = Vector2(180, 104); story_btn.size = Vector2(380, 38)
 	story_btn.pressed.connect(func() -> void: _set_game_mode("Story"))
 	select_layer.add_child(story_btn); sel_mode_btns["Story"] = story_btn
@@ -1048,8 +1226,10 @@ func _set_game_mode(m: String) -> void:
 	if m != game_mode: _sfx_named("ui_mode", -9.0); _speak(m + " mode.")
 	game_mode = m
 	if m == "Story":
+		if story_cleared or story_stage >= STORY_LADDER.size():
+			story_stage = 0; story_cleared = false  # fresh ladder from Milky
 		if not _roster_entry(sel_p1)[4]: sel_p1 = "Erica"
-		sel_cpu = "Milky"
+		sel_cpu = STORY_LADDER[story_stage]
 	_preload_matchup()
 	_refresh_select()
 
@@ -1104,7 +1284,11 @@ func _refresh_select() -> void:
 		else: _style_button(sel_mode_btns[m], Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
 
 func _start_fight() -> void:
-	if game_mode == "Story": sel_cpu = STORY_LADDER[story_stage]
+	paused_game = false; get_tree().paused = false
+	_flush_input()
+	if game_mode == "Story":
+		if story_stage >= STORY_LADDER.size(): story_stage = 0
+		sel_cpu = STORY_LADDER[story_stage]
 	fight_gen += 1  # invalidate async work (strike/win/round timers) from the old fight
 	for w in waves:
 		if is_instance_valid(w.get("area")): w.area.queue_free()
@@ -1131,7 +1315,10 @@ func _start_fight() -> void:
 	_speak("%s versus %s at %s. Round 1. Fight! Press H any time for health and distance." % [_roster_entry(sel_p1)[1], _roster_entry(sel_cpu)[1], ARENAS[sel_arena][1]], true)
 
 func _reset_round_state() -> void:
-	p1.hp = 100.0; cpu.hp = 100.0; p1.data = 0.0; cpu.data = 0.0; timer_left = 99.0; round_over = false; paused_game = false
+	for w in waves:  # a wave must not persist into the next round/restart
+		if is_instance_valid(w.get("area")): w.area.queue_free()
+	waves.clear()
+	p1.hp = p1.max_hp; cpu.hp = cpu.max_hp; p1.data = 0.0; cpu.data = 0.0; timer_left = 99.0; round_over = false; paused_game = false
 	p1.special_cd = 0.0; cpu.special_cd = 0.0
 	for brain in [cpu_brain, p1_brain]:  # pattern memory (seen_*) persists across rounds
 		if not brain.is_empty():
@@ -1144,9 +1331,11 @@ func _reset_round_state() -> void:
 	if hud.has("banner"):
 		hud.banner.text = ""; hud.banner_sub.text = ""; hud.banner_bg.visible = false
 
-func _start_round() -> void:
+func _start_round(replay := false) -> void:
+	paused_game = false; get_tree().paused = false
+	_flush_input()
 	fight_gen += 1
-	round_num += 1
+	if not replay: round_num += 1  # a draw replays the same round number
 	_sfx_named("round_start", -8.0)
 	hp_announced = {"p1": 100, "cpu": 100}
 	_speak("Round %d. Fight!" % round_num, true)
@@ -1164,9 +1353,16 @@ func _strike(atk: Dictionary, def: Dictionary, step: Array, heavy: bool) -> void
 	# display-scaled x1.8); resolve overlap next physics frames.
 	if not is_instance_valid(atk.get("root")) or not is_instance_valid(def.get("root")): return
 	var gen := fight_gen
-	var radius := float(step[5]) * 1.8
-	(atk.hit_shape.shape as SphereShape3D).radius = maxf(radius, 0.45)
-	atk.hit_shape.position = Vector3(0, 1.5, 0.75 + radius * 0.55)
+	# Startup frames: the hit resolves 0.14 s after the swing starts so a
+	# defender (player or AI pattern-read) can actually get block/dodge up.
+	# Instant resolution made rolled AI blocks expire before they applied.
+	await get_tree().create_timer(0.14).timeout
+	if gen != fight_gen or round_over or not is_instance_valid(atk.get("root")) \
+			or not is_instance_valid(def.get("root")):
+		return
+	var radius := float(step[5]) * 1.35 * float(atk.get("reach_mul", 1.0))
+	(atk.hit_shape.shape as SphereShape3D).radius = maxf(radius, 0.40)
+	atk.hit_shape.position = Vector3(0, 1.5, 0.55 + radius * 0.45)
 	atk.hit_shape.disabled = false
 	await get_tree().physics_frame
 	await get_tree().physics_frame
@@ -1184,9 +1380,11 @@ func _strike(atk: Dictionary, def: Dictionary, step: Array, heavy: bool) -> void
 		print("PORT whiff ", atk.id, " ", step[0], " -> ", def.id)
 		_open_punish(def, 0.85)  # whiffed swing = punish window for the defender AI
 
-func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
+var ko_grace_until := 0.0  # hits landing within 0.12 s of a KO can force a draw
+func _apply_hit(atk: Dictionary, def: Dictionary, dmg_in: float, heavy: bool,
 		knock := 3.0, launch := 0.5) -> void:
-	if round_over: return
+	if round_over and Time.get_ticks_msec() / 1000.0 > ko_grace_until: return
+	var dmg := dmg_in * float(atk.get("dmg_mul", 1.0))
 	var blocking: bool = def.state == "BlockHold"
 	if def.state == "Dodge":
 		_sfx_pool("dodge", 3, -10.0)
@@ -1210,9 +1408,9 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 			_sfx_named("launch", -10.0)
 			def.vy = launch * 0.62
 			if def.is_player: def.root.velocity.y = def.vy
-	atk.data = minf(100.0, atk.data + (10.0 if heavy else 7.0))
-	def.data = minf(100.0, def.data + 4.0)
-	if atk.is_player:
+	atk.data = minf(100.0, atk.data + (6.0 if heavy else 4.0))
+	def.data = minf(100.0, def.data + 2.0)
+	if atk.is_player and not blocking:
 		combo += 1; combo_timer = 2.0
 		hud.combo.text = "%d HITS" % combo if combo > 1 else ""
 		if combo in [3, 5, 8, 12]: _sfx_named("combo_%d" % combo, -8.0)
@@ -1221,7 +1419,7 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 		_speak("%d hit combo!" % combo)
 	var def_side := "p1" if def.is_player else "cpu"
 	for mark in [75, 50, 25]:
-		if def.hp <= mark and int(hp_announced[def_side]) > mark and def.hp > 0.0:
+		if def.hp <= def.max_hp * mark / 100.0 and int(hp_announced[def_side]) > mark and def.hp > 0.0:
 			hp_announced[def_side] = mark
 			_speak("%s at %d health." % [_roster_entry(def.id)[1], int(def.hp)])
 	if blocking and def.is_player:
@@ -1229,7 +1427,16 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 	if def.hp <= 0.0:
 		_sfx_named("ko", -4.0); _sfx_named("ko_fall", -6.0)
 		def.state = "KO"; def.lock = _play(def, "ko", 0.05, 1.2, true)
-		_end_round(atk.is_player, "K.O.")
+		if atk.hp <= 0.0:
+			# Double KO: both down in the same exchange = draw, no point.
+			atk.state = "KO"; _play(atk, "ko", 0.05, 1.2, true)
+			if round_over:  # undo the point just awarded
+				if atk.is_player: cpu_rounds = maxi(0, cpu_rounds - 1)
+				else: p1_rounds = maxi(0, p1_rounds - 1)
+				round_over = false; match_over = false
+			_end_round(false, "DOUBLE K.O.", true)
+		else:
+			_end_round(atk.is_player, "K.O.")
 
 func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
 	if round_over or f.lock > 0.0: return
@@ -1251,8 +1458,10 @@ func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
 	elif f.id == "Milky" and heavy: clip = "ChestBeat"
 	# Full clip inside the lock (speed-capped; lock stretches if needed),
 	# force-restart so a repeated same clip replays from frame 0.
-	f.lock = _play_named(f, clip, 0.07, float(step[6]), true)
-	if f.lock <= 0.0: f.lock = float(step[6])  # missing clip fallback
+	var lock_dur := clampf(float(step[6]), 0.62, 0.80) if heavy \
+		else clampf(float(step[6]) + 0.03 * idx, 0.45, 0.68)
+	f.lock = _play_named(f, clip, 0.07, lock_dur, true)
+	if f.lock <= 0.0: f.lock = lock_dur  # missing clip fallback
 	if not heavy: f.chain_timer = f.lock + 0.45  # Unity cancel window grace
 	_sfx_fighter(f, "swing", -9.0, 0.92 + 0.05 * idx)
 	# lunge + hop (Unity ComboChain lungeSpeed/hop, display scale)
@@ -1270,16 +1479,15 @@ func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
 	_strike(f, foe, step, heavy)
 
 func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
-	# Per-fighter special (30 DATA): Unity FighterMoves special / Delta Wave.
-	# 2s cooldown on top of the DATA cost: a banked gauge must not spam waves
-	# (CPU-vs-CPU clip: 3 waves in 1.2s before this gate).
-	if f.data < 30.0 or round_over or float(f.get("special_cd", 0.0)) > 0.0: return
-	f.data -= 30.0; f.special_cd = 2.0
+	# Per-fighter special (40 DATA, 3.5s cooldown): a banked gauge must
+	# not spam waves (playtest: special spam up to 34 damage).
+	if f.data < SPECIAL_COST or round_over or float(f.get("special_cd", 0.0)) > 0.0: return
+	f.data -= SPECIAL_COST; f.special_cd = SPECIAL_CD
 	var ms := _move_set(f.id)
 	var step: Array = ms.special
 	f.last_move = step[0]; f.state = "Attack"
-	f.lock = _play_named(f, _clip_for(f, 4, step), 0.07, float(step[6]), true)
-	if f.lock <= 0.0: f.lock = float(step[6])
+	f.lock = _play_named(f, _clip_for(f, 3, step), 0.07, 0.65, true)
+	if f.lock <= 0.0: f.lock = 0.65
 	var area := Area3D.new(); area.collision_layer = 4; area.collision_mask = 2
 	var cs := CollisionShape3D.new(); var sph := SphereShape3D.new(); sph.radius = 0.55
 	cs.shape = sph; area.add_child(cs)
@@ -1288,6 +1496,7 @@ func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 	sm.material = _mat(SPECIAL_COLORS.get(ms.family, Color(0.3, 0.9, 0.5)))
 	mi.mesh = sm; area.add_child(mi)
 	area.position = f.root.position + Vector3(f.facing * 1.2, 1.5, 0)
+	area.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(area)
 	waves.append({"area": area, "dir": f.facing, "atk": f, "def": foe, "life": 1.6,
 		"dmg": float(step[1]), "knock": float(step[2]), "launch": float(step[3])})
@@ -1300,16 +1509,18 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 	if f.data < 100.0 or round_over: return
 	f.data = 0.0
 	f.state = "Attack"; f.last_move = "Chronos Connection"
-	f.lock = maxf(f.lock, _play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.05, 0.85, true))
+	f.lock = maxf(f.lock, _play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.05, 0.9, true))
 	_sfx_fighter(f, "ult", -4.0); _sfx_named("ult", -10.0)
 	hud.center.text = "CHRONOS CONNECTION"
 	print("PORT ult ", f.id)
 	_speak("%s ult, Chronos Connection!" % _roster_entry(f.id)[1], true)
-	var d := absf(foe.root.position.x - f.root.position.x)
-	if d < 4.5:
-		_apply_hit(f, foe, 20.0, true)
+	var gap: float = (foe.root.position.x - f.root.position.x) * f.facing
+	if gap > -0.5 and gap < 4.0:  # must be facing the foe
+		_apply_hit(f, foe, 16.0, true)
 	else:
+		f.data = 50.0  # whiff refunds half, never the full gauge
 		_sfx_named("ult_whiff", -9.0)
+		print("PORT ult whiff ", f.id, " gap=", gap)
 	if not test_mode:
 		var gen := fight_gen
 		await get_tree().create_timer(1.4).timeout
@@ -1331,11 +1542,13 @@ func _win_pose(f: Dictionary) -> void:
 func _end_round(player_won: bool, reason: String, draw := false) -> void:
 	if round_over: return
 	round_over = true
+	ko_grace_until = Time.get_ticks_msec() / 1000.0 + 0.12
+	_flush_input()  # banner-mashed keys must not leak into the next round
 	if reason == "TIME": _sfx_named("time_up", -6.0)
 	if draw: _sfx_named("draw", -6.0)
 	elif p1_rounds + (1 if player_won else 0) >= 2 or cpu_rounds + (0 if player_won else 1) >= 2:
 		_sfx_named("match_win" if player_won else "match_lose", -5.0)
-		if player_won and p1.hp >= 100.0: _sfx_named("perfect", -6.0)
+		if player_won and p1.hp >= p1.max_hp: _sfx_named("perfect", -6.0)
 		if game_mode == "Story" and player_won and story_stage >= STORY_LADDER.size() - 1:
 			_sfx_named("story_clear", -5.0)
 	else:
@@ -1366,14 +1579,15 @@ func _end_round(player_won: bool, reason: String, draw := false) -> void:
 		if not test_mode and not demo_mode:
 			var gen := fight_gen
 			await get_tree().create_timer(2.0).timeout
-			if gen == fight_gen and round_over: _start_round()
+			if gen == fight_gen and round_over: _start_round(true)
 	elif p1_rounds >= 2 or cpu_rounds >= 2:
 		match_over = true
 		var extra := ""
 		if game_mode == "Story" and player_won and story_stage < STORY_LADDER.size() - 1:
 			extra = "  •  Enter next rival: " + STORY_LADDER[story_stage + 1]
 		elif game_mode == "Story" and player_won:
-			extra = "  •  STORY CLEAR!"
+			story_cleared = true
+			extra = "  •  STORY CLEAR! Enter: new ladder"
 		hud.banner_sub.text = "%s — %s wins the match  •  R restart / Esc select%s" % [reason, winner, extra]
 	else:
 		hud.banner_sub.text = "%s — Round %d  •  %s %d — %d %s" % [reason, round_num,
@@ -1397,8 +1611,19 @@ func _build_bgm() -> void:
 # Web: window.ddAnnounce (injected by upload_web.py) -> speechSynthesis +
 # aria-live region, queued until first tap/key (mobile autoplay policy).
 # Desktop: DisplayServer TTS. T toggles speech, H reads status/help.
+var last_speech_at := -10.0
+var pending_speech := ""
 func _speak(text: String, assertive := false) -> void:
 	if text == "": return
+	var now := Time.get_ticks_msec() / 1000.0
+	if not assertive and not test_mode:
+		# Throttle/coalesce: a match used to queue 35-108 announcements.
+		# Non-assertive lines speak at most every 1.4 s; newer replaces older.
+		if text == last_spoken and now - last_speech_at < 3.0: return
+		if now - last_speech_at < 1.4:
+			pending_speech = text; return
+	pending_speech = ""
+	last_speech_at = now
 	last_spoken = text
 	spoken_log.append(text)
 	if spoken_log.size() > 40: spoken_log.pop_front()
@@ -1418,7 +1643,7 @@ func _status_readout() -> String:
 		return "Digital Delta select screen. " + _select_summary()
 	var gap: float = cpu.root.position.x - p1.root.position.x
 	var side := "to your right" if gap > 0.3 else ("to your left" if gap < -0.3 else "right next to you")
-	return "%s %d health, %d data. %s %d health, %d data, %.1f meters %s. Round %d, score %d to %d, %d seconds left. J light, K heavy, B block, C dodge, L special at 30 data, U ult at 100, P pause, R restart, Escape select." % [_roster_entry(sel_p1)[1], int(p1.hp), int(p1.data), _roster_entry(sel_cpu)[1], int(cpu.hp), int(cpu.data), absf(gap), side, round_num, p1_rounds, cpu_rounds, int(ceil(timer_left))]
+	return "%s %d health, %d data. %s %d health, %d data, %.1f meters %s. Round %d, score %d to %d, %d seconds left. J light, K heavy, B block, C dodge, L special at 40 data, U ult at 100, P pause, R restart, Escape select." % [_roster_entry(sel_p1)[1], int(p1.hp), int(p1.data), _roster_entry(sel_cpu)[1], int(cpu.hp), int(cpu.data), absf(gap), side, round_num, p1_rounds, cpu_rounds, int(ceil(timer_left))]
 func _toggle_speech() -> void:
 	speech_on = not speech_on
 	if speech_on:
@@ -1557,6 +1782,20 @@ func _pressed(key: Key) -> bool:  # edge trigger, no hold-repeat
 	var was: bool = prev_keys.get(key, false)
 	prev_keys[key] = now
 	return now and not was
+func _flush_input() -> void:
+	# Drop queued/held edge state so keys pressed on one screen (banner,
+	# select, pause) cannot leak into the next screen/round.
+	queued_keys.clear()
+	buffered_action = ""; buffered_until = 0.0
+	for k in [KEY_A, KEY_D, KEY_J, KEY_K, KEY_B, KEY_C, KEY_L, KEY_U, KEY_P,
+			KEY_R, KEY_ESCAPE, KEY_ENTER, KEY_SPACE, KEY_LEFT, KEY_RIGHT,
+			KEY_UP, KEY_DOWN, KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_M]:
+		prev_keys[k] = Input.is_physical_key_pressed(k)
+var buffered_action := ""
+var buffered_until := 0.0
+func _buffer(act: String) -> void:
+	buffered_action = act
+	buffered_until = Time.get_ticks_msec() / 1000.0 + 0.30
 func _update_p2(delta: float) -> void:
 	# 2P: arrows move, numpad/,.// = light/heavy/special, Down block, Right-Shift run
 	if round_over: return
@@ -1570,13 +1809,22 @@ func _update_p2(delta: float) -> void:
 		elif _pressed(KEY_PERIOD): _attack(cpu, p1, true)
 		elif _pressed(KEY_SLASH): _delta_wave(cpu, p1)
 		elif _pressed(KEY_M): _ult(cpu, p1)
+		elif _pressed(KEY_UP) and cpu.root.position.y <= 0.05:
+			cpu.state = "Jump"; cpu.lock = 0.25; cpu.vy = 6.8
+			_play(cpu, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
+		elif _pressed(KEY_APOSTROPHE):
+			cpu.state = "Dodge"
+			cpu.lock = _play(cpu, "dodge", 0.07, 0.55, true); _sfx_pool("dodge", 3, -11.0)
+			cpu.root.position.x = clampf(cpu.root.position.x - cpu.facing * 1.4, -bound_x, bound_x)
 		elif Input.is_physical_key_pressed(KEY_DOWN):
 			if cpu.state != "BlockHold": _play(cpu, "block", 0.07, 0.45, true)
 			cpu.state = "BlockHold"
 		elif mv != 0.0:
-			cpu.state = "Walk"
-			cpu.root.position.x = clampf(cpu.root.position.x + mv * WALK_SPEED * delta, -bound_x, bound_x)
-			_play(cpu, "walk", 0.12, 0.0, false, WALK_SPEED)
+			var run2 := Input.is_physical_key_pressed(KEY_SHIFT)
+			var spd2 := (RUN_SPEED if run2 else WALK_SPEED) * float(cpu.get("speed_mul", 1.0))
+			cpu.state = "Run" if run2 else "Walk"
+			cpu.root.position.x = clampf(cpu.root.position.x + mv * spd2 * delta, -bound_x, bound_x)
+			_play(cpu, "run" if run2 else "walk", 0.12, 0.0, false, spd2)
 		else:
 			cpu.state = "Idle"; _play(cpu, "idle")
 
@@ -1643,10 +1891,12 @@ func _think_for(me: Dictionary, foe: Dictionary, brain: Dictionary, side: String
 				if me.lock <= 0.0 and rng.randf() < 0.75:
 					brain.plan = "jump" if rng.randf() < 0.35 else "dodge"
 					brain.plan_t = 0.45
-	if brain.plan != "" and brain.plan_t > 0.0 and me.lock <= 0.0 \
-			and (brain.timer <= 0.0 or brain.plan in ["dodge", "jump"]):
+	if brain.plan != "" and brain.plan_t > 0.0 and me.lock <= 0.0:
+		# Defense executes immediately; gating block on the decision timer
+		# let rolled blocks expire unused.
 		cmd.state = brain.plan; brain.plan = ""; return cmd
-	if me.data >= 100.0 and dist < 4.2: cmd.state = "ult"; return cmd
+	if me.data >= 100.0 and dist < 4.0 and signf(d) == me.facing:
+		cmd.state = "ult"; return cmd
 	# --- whiff punish: foe swung and missed / got dodged / got blocked
 	if brain.whiff_t > 0.0 and me.lock <= 0.0:
 		if dist < 3.0:
@@ -1654,6 +1904,14 @@ func _think_for(me: Dictionary, foe: Dictionary, brain: Dictionary, side: String
 			brain.whiff_t = 0.0; return cmd
 		elif dist < 4.2:
 			cmd.state = "punish"; cmd.move = signf(d); cmd.run = true; return cmd
+	# Chain continuation: keep swinging while the cancel window is open
+	# (decision timer 0.9-1.7 s used to outlast the window, so steps 4-6
+	# were never seen).
+	if me.chain >= 1 and me.chain < 6 and me.chain_timer > 0.12 \
+			and me.lock <= 0.0 and dist < 2.7 and rng.randf() < 0.88:
+		cmd.state = "chain"; cmd.attack = true
+		cmd.heavy = me.chain >= 4 and rng.randf() < 0.35
+		return cmd
 	if me.data >= 30.0 and float(me.get("special_cd", 0.0)) <= 0.0 \
 			and dist > 1.6 and dist < 6.5 and can_decide and rng.randf() < 0.7:
 		cmd.state = "special"; return cmd
@@ -1661,7 +1919,7 @@ func _think_for(me: Dictionary, foe: Dictionary, brain: Dictionary, side: String
 	if juggle and dist < 3.4:
 		cmd.move = signf(d); cmd.run = true; cmd.state = "juggle"
 		if dist < 2.2: cmd.attack = true
-	elif dist > 2.45:
+	elif dist > 2.15:
 		# --- jump-in from mid range (was: AI never left the ground)
 		if dist < 4.8 and brain.jump_cd <= 0.0 and me.lock <= 0.0 \
 				and me.root.position.y <= 0.05 and can_decide and rng.randf() < 0.6:
@@ -1753,7 +2011,8 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 		ai_stats[side].special += 1
 		print("PORT_AI t=%.1f %s SPECIAL cd=2.0" % [clip_time, side])
 	elif cmd.attack and me.lock <= 0.0:
-		brain.timer = rng.randf_range(0.9, 1.7)
+		# Light attacks keep the chain window reachable; heavies reset pace.
+		brain.timer = rng.randf_range(0.9, 1.7) if cmd.heavy else 0.05
 		ai_stats[side].attack += 1
 		if cmd.heavy: ai_stats[side].heavy += 1
 		if cmd.state == "punish":
@@ -1770,7 +2029,7 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 			brain.bait_counted = true
 			ai_stats[side].bait += 1
 			print("PORT_AI t=%.1f %s BAIT dist=%.2f" % [clip_time, side, absf(d)])
-		var spd := RUN_SPEED * 0.85 if cmd.run else WALK_SPEED
+		var spd := (RUN_SPEED * 0.85 if cmd.run else WALK_SPEED) * float(me.get("speed_mul", 1.0))
 		me.root.position.x = clampf(me.root.position.x + cmd.move * spd * delta, -bound_x, bound_x)
 		me.state = "Run" if cmd.run else "Walk"
 		_play(me, "run" if cmd.run else "walk", 0.12, 0.0, false, spd)
@@ -1794,6 +2053,20 @@ func _physics_process(delta: float) -> void:
 			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
 			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
 			if _pressed(KEY_ENTER): _start_fight()
+		return
+	if paused_game:
+		# Frozen: timer, locks, cooldowns, AI, waves, anims (tree paused).
+		# Only meta keys work; touch PAUSE button calls _toggle_pause.
+		if not test_mode and not demo_mode:
+			if _pressed(KEY_P): _toggle_pause()
+			elif _pressed(KEY_ESCAPE):
+				paused_game = false; get_tree().paused = false
+				_sfx_named("ui_back", -9.0); _stop_ambience()
+				mode = "select"; select_layer.visible = true; hud_layer.visible = false
+				_flush_input(); _refresh_select(); _play_bgm("menu")
+				_speak("Select screen. " + _select_summary(), true)
+			elif _pressed(KEY_T): _toggle_speech()
+			elif _pressed(KEY_H): _speak(_status_readout(), true)
 		return
 	p1.lock = maxf(0.0, p1.lock - delta)
 	p1.chain_timer = maxf(0.0, p1.chain_timer - delta)
@@ -1822,14 +2095,9 @@ func _physics_process(delta: float) -> void:
 			p1_rounds = 0; cpu_rounds = 0; round_num = 0; match_over = false; _start_round()
 		if _pressed(KEY_ESCAPE):
 			_sfx_named("ui_back", -9.0); _stop_ambience()
-			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _refresh_select(); _play_bgm("menu"); _speak("Select screen. " + _select_summary(), true); return
+			mode = "select"; select_layer.visible = true; hud_layer.visible = false; _flush_input(); _refresh_select(); _play_bgm("menu"); _speak("Select screen. " + _select_summary(), true); return
 		if _pressed(KEY_P):
-			paused_game = not paused_game
-			_sfx_named("ui_pause" if paused_game else "ui_unpause", -9.0)
-			hud.center.text = "PAUSED — P resume" if paused_game else ""
-			_speak("Paused. P resume, H status, Escape select." if paused_game else "Resumed.", true)
-			if bgm: bgm.stream_paused = paused_game
-			if amb: amb.stream_paused = paused_game
+			_toggle_pause(); return
 		if _pressed(KEY_N):
 			bgm_muted = not bgm_muted
 			if bgm_muted: bgm.stop(); _stop_ambience()
@@ -1840,11 +2108,14 @@ func _physics_process(delta: float) -> void:
 			_speak("Music and sound off. Speech still on, T toggles speech." if bgm_muted else "Music and sound on.")
 		if _pressed(KEY_T): _toggle_speech()
 		if _pressed(KEY_H): _speak(_status_readout(), true)
-		if paused_game: return
-		if match_over and _pressed(KEY_ENTER) and game_mode == "Story" \
-				and p1_rounds >= 2 and story_stage < STORY_LADDER.size() - 1:
+		if match_over and _pressed(KEY_ENTER) and game_mode == "Story" and p1_rounds >= 2:
 			_sfx_named("story_next", -7.0)
-			story_stage += 1; _start_fight(); return
+			if story_stage < STORY_LADDER.size() - 1:
+				story_stage += 1
+			else:
+				story_stage = 0; story_cleared = false  # ladder resets to Milky
+				_speak("Story clear! New ladder, first rival Milky.", true)
+			_start_fight(); return
 	if not test_mode and not demo_mode and not round_over and not cpu_vs_cpu:
 		if Input.is_physical_key_pressed(KEY_A) or touch_held.get("left", false): move -= 1
 		if Input.is_physical_key_pressed(KEY_D) or touch_held.get("right", false): move += 1
@@ -1863,6 +2134,16 @@ func _physics_process(delta: float) -> void:
 			_build_arena((sel_arena + 1) % ARENAS.size())
 			_sfx_named("ui_arena_switch", -9.0); _play_ambience(ARENAS[sel_arena][0]); _speak("Arena " + ARENAS[sel_arena][1])
 			_play_bgm("arena")
+		if p1.lock > 0.0:
+			# Buffer attack taps during a swing (chain feel + touch taps).
+			if _pressed(KEY_J): _buffer("light")
+			elif _pressed(KEY_K): _buffer("heavy")
+			elif _pressed(KEY_L): _buffer("special")
+			elif _pressed(KEY_U): _buffer("ult")
+			elif _pressed(KEY_C): _buffer("dodge")
+		elif buffered_action != "" and Time.get_ticks_msec() / 1000.0 <= buffered_until:
+			var ba := buffered_action; buffered_action = ""
+			_touch_action(ba)
 		if p1.lock <= 0.0:
 			if _pressed(KEY_J) or Input.is_joy_button_pressed(0, JOY_BUTTON_X): _attack(p1, cpu, false)
 			elif _pressed(KEY_K) or Input.is_joy_button_pressed(0, JOY_BUTTON_Y): _attack(p1, cpu, true)
@@ -1872,11 +2153,12 @@ func _physics_process(delta: float) -> void:
 				p1.state = "Dodge"
 				p1.lock = _play(p1, "dodge", 0.07, 0.55, true); _sfx_pool("dodge", 3, -11.0)
 				p1.root.velocity.x = -p1.facing * 6.0
-			elif Input.is_physical_key_pressed(KEY_B) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER):
+			elif Input.is_physical_key_pressed(KEY_B) or touch_held.get("block", false) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER):
 				if p1.state != "BlockHold": _play(p1, "block", 0.07, 0.45, true)
 				p1.state = "BlockHold"
 	if p1.state == "BlockHold" and not Input.is_physical_key_pressed(KEY_B) \
 			and not Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER) \
+			and not touch_held.get("block", false) \
 			and not test_mode and not demo_mode and not cpu_vs_cpu:
 		p1.state = "Idle"
 	if not p1.root.is_on_floor():
@@ -1887,7 +2169,7 @@ func _physics_process(delta: float) -> void:
 	elif not test_mode and not demo_mode and not round_over \
 			and not cpu_vs_cpu and (Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)) and p1.lock <= 0.0:
 		p1.root.velocity.y = 6.8
-		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
+		p1.state = "Jump"; p1.lock = 0.25; _play(p1, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
 	if cpu_vs_cpu: move = 0.0
 	var running := Input.is_physical_key_pressed(KEY_SHIFT)
 	if p1.lock > 0.0 and p1.state != "Dodge":
@@ -1898,7 +2180,16 @@ func _physics_process(delta: float) -> void:
 	else:
 		p1.root.velocity.x = move_toward(p1.root.velocity.x, 0.0, 24.0 * delta)
 	p1.root.velocity.z = 0.0
+	if move != 0.0 and p1.state != "BlockHold":
+		p1.root.velocity.x *= float(p1.get("speed_mul", 1.0))
 	p1.root.move_and_slide()
+	# Pushbox: fighters cannot overlap / pass through each other.
+	if not cpu.is_empty() and is_instance_valid(cpu.root) and not round_over:
+		var dx: float = cpu.root.position.x - p1.root.position.x
+		if absf(dx) < 0.85 and absf(cpu.root.position.y - p1.root.position.y) < 1.2:
+			var push := (0.85 - absf(dx)) * 0.5 * (1.0 if dx >= 0.0 else -1.0)
+			p1.root.position.x = clampf(p1.root.position.x - push, -bound_x, bound_x)
+			cpu.root.position.x = clampf(cpu.root.position.x + push, -bound_x, bound_x)
 	p1.root.position.x = clampf(p1.root.position.x, -bound_x, bound_x)
 	p1.root.position.z = 0.0
 	cpu.root.position.z = 0.0
@@ -1963,19 +2254,23 @@ func _update_hud() -> void:
 		timer_warned = true; _sfx_named("timer_warn", -9.0); _speak("10 seconds left.", true)
 	for side in ["p1", "cpu"]:
 		var f: Dictionary = p1 if side == "p1" else cpu
-		if f.hp > 0.0 and f.hp <= 25.0 and not low_hp_warned[side]:
+		if f.hp > 0.0 and f.hp <= f.max_hp * 0.25 and not low_hp_warned[side]:
 			low_hp_warned[side] = true; _sfx_named("low_hp", -10.0)
 			_speak("%s low health, %d." % [_roster_entry(f.id)[1], int(f.hp)], side == "p1")
-		var tier := 2 if f.data >= 100.0 else (1 if f.data >= 30.0 else 0)
+		var tier := 2 if f.data >= 100.0 else (1 if f.data >= SPECIAL_COST else 0)
 		if tier > int(data_warned[side]):
 			_sfx_named("data_full" if tier == 2 else "data_ready", -11.0)
 			if side == "p1": _speak("Ult ready, press U." if tier == 2 else "Special ready, press L.")
 		data_warned[side] = tier
-	hud.p1_bar.size.x = 414.0 * p1.hp / 100.0
-	hud.cpu_bar.size.x = 414.0 * cpu.hp / 100.0
+	hud.p1_bar.size.x = 414.0 * p1.hp / p1.max_hp
+	hud.cpu_bar.size.x = 414.0 * cpu.hp / cpu.max_hp
 	hud.p1_data.size.x = 294.0 * p1.data / 100.0
 	hud.cpu_data.size.x = 294.0 * cpu.data / 100.0
 	hud.timer.text = str(int(ceil(timer_left)))
+	if hud.has("next_btn"):
+		hud.next_btn.visible = match_over
+		if match_over:
+			hud.next_btn.text = "NEXT RIVAL" if game_mode == "Story" and p1_rounds >= 2 else "REMATCH"
 	hud.rounds.text = "ROUND %d  %s %d — %d %s  ARENA %s%s" % [round_num,
 		_roster_entry(sel_p1)[1].to_upper(), p1_rounds, cpu_rounds,
 		_roster_entry(sel_cpu)[1].to_upper(), ARENAS[sel_arena][1],
@@ -2056,15 +2351,15 @@ func _run_tests() -> void:
 	_check("blocked heavy chip 1", cpu.hp == 93.0)
 	cpu.state = "Idle"
 	# delta wave costs 30, travels, hits
-	p1.data = 30.0; p1.root.position = Vector3(-3, 0.05, 0); cpu.root.position = Vector3(0.6, 0, 0)
+	p1.data = 40.0; p1.special_cd = 0.0; p1.root.position = Vector3(-3, 0.05, 0); cpu.root.position = Vector3(0.6, 0, 0)
 	_delta_wave(p1, cpu)
-	_check("wave cost 30", p1.data == 0.0)
+	_check("wave cost 40", p1.data == 0.0)
 	await get_tree().create_timer(0.9).timeout
 	_check("wave hit 8", cpu.hp == 85.0)
 	# ult
 	p1.data = 100.0; p1.root.position = Vector3(-0.8, 0.05, 0)
 	_ult(p1, cpu)
-	_check("ult damage 20 + data spent", cpu.hp == 65.0 and p1.data < 100.0)
+	_check("ult damage 16 + data spent", cpu.hp == 69.0 and p1.data < 100.0)
 	# AI think: approach far, dummy no attack, attack range
 	cpu.root.position = Vector3(6, 0, 0); p1.root.position = Vector3(-4, 0.05, 0)
 	training_dummy = false
@@ -2206,7 +2501,7 @@ func _run_tests() -> void:
 	_check("gordan gloves mounted", cpu.weapon != null)
 	# arena camera framing: Eclipse pulls back, Briefing tightens
 	_build_arena(8)
-	_check("eclipse cam bound/fov", bound_x == 9.0 and camera.fov == 66.0 and ARENA_CAM.EclipseSky[5] == -19.0)
+	_check("eclipse cam bound/fov", bound_x == 9.0 and camera.fov == 62.0 and ARENA_CAM.EclipseSky[5] == -19.0)
 	for i in 30: _update_camera(0.05)
 	await _save_shot("res://screenshot-phase2-eclipse.png")
 	_build_arena(9)
@@ -2227,7 +2522,7 @@ func _run_tests() -> void:
 	_play(p1, "idle")
 	_check("idle grounded offset", absf(float(p1.ground_target) + float(p1.idle_drop)) < 0.001)
 	_play_named(p1, "Walk", 0.0)
-	_check("walk shared drop offset", absf(float(p1.ground_target) + float(p1.ground_drop)) < 0.001)
+	_check("walk clip drop offset", absf(float(p1.ground_target) + float(CLIP_DROP.Ramon.Walk)) < 0.001)
 	_process(1.0)  # grounding ease settles on the target
 	_check("grounding settles on target", absf(p1.model.position.y - float(p1.ground_target)) < 0.001)
 	var label3d_found := false
@@ -2271,10 +2566,10 @@ func _run_tests() -> void:
 	_check("grind dash no overshoot", p1.root.position.x < cpu.root.position.x)
 	p1.data = 100.0; cpu.hp = 100.0; p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(1.2, 0, 0)
 	_ult(p1, cpu)
-	_check("ult plays animation", p1.anim.current_animation != "" and p1.lock > 0.0 and cpu.hp == 80.0)
+	_check("ult plays animation", p1.anim.current_animation != "" and p1.lock > 0.0 and absf(cpu.hp - (100.0 - 16.0 * p1.dmg_mul)) < 0.01)
 	cpu.state = "BlockHold"; cpu.hp = 100.0
 	_apply_hit(p1, cpu, 20.0, true)
-	_check("ult chip scaled + blockstun", cpu.hp == 98.0 and cpu.lock > 0.0)
+	_check("ult chip scaled + blockstun", absf(cpu.hp - (100.0 - 2.0 * p1.dmg_mul)) < 0.01 and cpu.lock > 0.0)
 	cpu.state = "Idle"; p1.data = 50.0; cpu.data = 50.0; _reset_round_state()
 	_check("data resets per round", p1.data == 0.0 and cpu.data == 0.0)
 	p1_rounds = 1; cpu_rounds = 1; round_over = false; match_over = false
@@ -2301,7 +2596,7 @@ func _run_tests() -> void:
 	_delta_wave(p1, cpu)
 	var waves_after_first := waves.size()
 	_delta_wave(p1, cpu)
-	_check("special 2s cooldown gate", waves_after_first == 1 and waves.size() == 1 and p1.data == 60.0)
+	_check("special cooldown gate", waves_after_first == 1 and waves.size() == 1 and p1.data == 50.0)
 	for w in waves: w.area.queue_free()
 	waves.clear(); p1.special_cd = 0.0; p1.data = 0.0
 	# whiff punish bypasses decision timer
@@ -2374,27 +2669,28 @@ func _run_tests() -> void:
 	_attack(p1, cpu, false)
 	var atk_clip: String = p1.anim.current_animation
 	var atk_len: float = p1.anim.get_animation(atk_clip).length
-	_check("attack clip fits lock (no truncation)",
-		atk_len / p1.anim.speed_scale <= p1.lock + 0.001 and p1.anim.speed_scale <= ANIM_SPEED_CAP
-		and p1.anim.speed_scale > 1.0)
+	_check("attack lock snappy, clip windowed at capped speed",
+		p1.lock >= 0.45 and p1.lock <= 0.68 and p1.anim.speed_scale <= ANIM_SPEED_CAP + 0.01
+		and p1.anim.speed_scale > 1.0
+		and p1.anim.current_animation_position < atk_len)
 	print("PORT_TEST anim fit ", atk_clip, " len=", atk_len, " speed=", p1.anim.speed_scale, " lock=", p1.lock)
 	# repeated same clip force-restarts from frame 0
 	p1.anim.seek(atk_len * 0.6, true)
 	p1.lock = 0.0; p1.chain = 0; p1.chain_timer = 0.0
 	_attack(p1, cpu, false)
 	_check("repeated clip restarts", p1.anim.current_animation == atk_clip
-		and p1.anim.current_animation_position < atk_len * 0.1)
+		and p1.anim.current_animation_position < atk_len * 0.35)
 	# hurt/dodge/jump timed fits
 	cpu.state = "Idle"; cpu.hp = 100.0
 	_apply_hit(p1, cpu, 5.0, false)
-	var hurt_len: float = cpu.anim.get_animation(cpu.anim.current_animation).length
-	_check("hurt clip fits lock", hurt_len / cpu.anim.speed_scale <= cpu.lock + 0.001)
+	_check("hurt lock snappy", cpu.lock >= 0.35 and cpu.lock <= 0.60
+		and cpu.anim.speed_scale <= ANIM_SPEED_CAP + 0.01)
 	var dodge_lock := _play(cpu, "dodge", 0.07, 0.55, true)
-	var dodge_len: float = cpu.anim.get_animation(cpu.anim.current_animation).length
-	_check("dodge clip fits lock", dodge_len / cpu.anim.speed_scale <= dodge_lock + 0.001 and dodge_lock >= 0.55)
-	_play(cpu, "jump", 0.07, 0.68, true)
-	var jump_len: float = cpu.anim.get_animation(cpu.anim.current_animation).length
-	_check("jump clip timed to air time", jump_len / cpu.anim.speed_scale <= 0.68 + jump_len / ANIM_SPEED_CAP)
+	_check("dodge lock snappy", dodge_lock >= 0.5 and dodge_lock <= 0.6
+		and cpu.anim.speed_scale <= ANIM_SPEED_CAP + 0.01)
+	var jump_lock := _play(cpu, "jump", 0.07, 0.68, true)
+	_check("jump clip timed to air time", jump_lock <= 0.7
+		and cpu.anim.speed_scale <= ANIM_SPEED_CAP + 0.01)
 	# walk/run speed-matched to move speed (no 1x foot slide)
 	_play(cpu, "walk", 0.12, 0.0, false, WALK_SPEED)
 	_check("walk speed matched", is_equal_approx(cpu.anim.speed_scale, _loco_speed(cpu, "walk", WALK_SPEED)))
@@ -2420,12 +2716,114 @@ func _run_tests() -> void:
 	_strike(p1, cpu, _move_set(p1.id).chain[0], false)
 	_start_fight()  # frees both fighters mid-strike (old segfault)
 	await get_tree().create_timer(0.4).timeout
-	_check("stale strike guarded, new fight clean", mode == "fight" and cpu.hp == 100.0)
+	_check("stale strike guarded, new fight clean", mode == "fight" and cpu.hp == cpu.max_hp)
 	# winner plays a win pose instead of freezing
 	p1_rounds = 1; cpu_rounds = 0; round_over = false; match_over = false
 	_end_round(true, "K.O.")
 	_check("winner win pose plays", p1.state == "Win" and p1.anim.current_animation != ""
 		and p1.anim.speed_scale > 0.0)
+	# --- 2026-12-28 playtest fix regressions ---
+	# pause freezes timer/locks and blocks touch attacks
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4; game_mode = "Versus"
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	timer_left = 50.0; p1.lock = 0.5; cpu.hp = cpu.max_hp
+	_toggle_pause()
+	var frozen_timer := timer_left
+	for i in 12: await get_tree().process_frame
+	_touch("light", true)
+	_check("pause freezes timer + touch attack blocked",
+		paused_game and get_tree().paused and timer_left == frozen_timer
+		and cpu.hp == cpu.max_hp and hud.center.text.begins_with("PAUSED"))
+	_toggle_pause()
+	_check("unpause resumes", not paused_game and not get_tree().paused)
+	# touch set complete + usable size + block holds
+	_check("touch buttons full set sized", hud.touch_btns.size() == 11
+		and hud.touch_btns.light.size.x >= 100 and hud.touch_btns.ult.size.y >= 80
+		and hud.has("next_btn"))
+	p1.lock = 0.0
+	_touch("block", true)
+	_check("touch block holds", p1.state == "BlockHold" and touch_held.get("block", false))
+	_touch("block", false)
+	_check("touch block releases", p1.state == "Idle")
+	# input flush drops queued keys
+	queued_keys[KEY_J] = true; queued_keys[KEY_ESCAPE] = true
+	_flush_input()
+	_check("input flush clears queue", queued_keys.is_empty() and buffered_action == "")
+	# story ladder resets after clear
+	story_stage = 4; story_cleared = true
+	_set_game_mode("Versus"); _set_game_mode("Story")
+	_check("story resets to Milky after clear", story_stage == 0 and sel_cpu == "Milky")
+	_set_game_mode("Versus")
+	# AI chain continuation inside cancel window despite decision timer
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(1.8, 0, 0)
+	p1.state = "Idle"; cpu.chain = 2; cpu.chain_timer = 0.5; cpu.lock = 0.0
+	cpu.data = 0.0; cpu_brain = _new_brain(); cpu_brain.timer = 5.0; cpu_timer = 5.0
+	var chain_cmd := _think()
+	_check("ai continues chain in window", chain_cmd.state == "chain" and chain_cmd.attack)
+	# AI block plan executes immediately (not gated by decision timer)
+	cpu.chain = 0; cpu.chain_timer = 0.0
+	cpu_brain = _new_brain(); cpu_brain.plan = "block"; cpu_brain.plan_t = 0.45
+	cpu_brain.timer = 5.0; cpu_timer = 5.0
+	_check("ai block plan immediate", _think().state == "block")
+	# ult facing + partial refund
+	p1.data = 100.0; p1.facing = -1.0
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(1.5, 0, 0)
+	cpu.hp = cpu.max_hp; p1.lock = 0.0
+	_ult(p1, cpu)
+	_check("ult whiff facing away refunds half", cpu.hp == cpu.max_hp and p1.data == 50.0)
+	p1.facing = 1.0
+	# blocked hits do not count combo
+	combo = 0; cpu.state = "BlockHold"; cpu.hp = cpu.max_hp
+	_apply_hit(p1, cpu, 6.0, false)
+	_check("blocked hit no combo count", combo == 0)
+	cpu.state = "Idle"
+	# double KO = draw, no point
+	p1_rounds = 0; cpu_rounds = 0; round_over = false; match_over = false
+	p1.hp = 1.0; cpu.hp = 1.0
+	_apply_hit(p1, cpu, 5.0, false)
+	_apply_hit(cpu, p1, 5.0, false)
+	_check("double KO draw no point", hud.banner.text == "DRAW!"
+		and p1_rounds == 0 and cpu_rounds == 0)
+	round_over = false; match_over = false; _reset_round_state()
+	# draw replays same round number
+	round_num = 2; _start_round(true)
+	_check("draw replay keeps round number", round_num == 2)
+	# wave does not persist across reset
+	p1.data = 40.0; p1.special_cd = 0.0
+	_delta_wave(p1, cpu)
+	_reset_round_state()
+	_check("wave cleared on round reset", waves.is_empty())
+	# pushbox separates overlap
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(0.2, 0, 0)
+	_physics_process(0.016)
+	_check("pushbox separates fighters",
+		absf(cpu.root.position.x - p1.root.position.x) >= 0.8)
+	# per-fighter stat variation
+	_check("fighter stats vary", _stats("Simon")[0] > _stats("Erica")[0]
+		and _stats("Oscur")[1] > _stats("MaliceKing")[1]
+		and _stats("Pink")[3] > _stats("Gina")[3])
+	# heavy/special/ult use distinct clips
+	_check("heavy special ult clips distinct",
+		_clip_for({"id": "Jeremy"}, 4, ["x"]) != _clip_for({"id": "Jeremy"}, 3, ["x"])
+		and _clip_for({"id": "Jeremy"}, 3, ["x"]) != _clip_for({"id": "Jeremy"}, 5, ["x"]))
+	# grounding: MaliceKing walk no longer sinks by shared drop
+	sel_p1 = "MaliceKing"; sel_cpu = "Gina"; _start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_play_named(p1, "Walk", 0.0)
+	_check("maliceking walk grounded by clip drop",
+		absf(float(p1.ground_target) + float(CLIP_DROP.MaliceKing.Walk)) < 0.001
+		and absf(float(p1.ground_target)) < 0.1)
+	_check("gina gladius mounted", cpu.weapon != null)
+	# speech throttle coalesces non-assertive lines
+	test_mode = false; speech_on = false
+	last_speech_at = Time.get_ticks_msec() / 1000.0
+	pending_speech = ""
+	_speak("throttled line")
+	_check("speech throttle coalesces", pending_speech == "throttled line")
+	pending_speech = ""; speech_on = true; test_mode = true
 	print("PORT_TEST DONE failures=", test_failures)
 	get_tree().quit(1 if test_failures > 0 else 0)
 
