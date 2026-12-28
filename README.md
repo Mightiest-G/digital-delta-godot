@@ -6,7 +6,7 @@ backed up as `godot-digital-delta-fight-prePortPromote-20261223-1144`
 (+ matching .zip). Not published.
 
 Contents: 25-fighter roster, 10 arenas, 11 weapons (Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
-Delta Wave special (40 DATA, 3.5s cooldown), per-fighter named ult (100 DATA,
+Delta Wave special (30 DATA, 3.0s cooldown), per-fighter named ult (100 DATA,
 startup frames, blockable/dodgeable, half refund on whiff), pattern-reading
 AI (block/dodge chance grows per attack seen, dodges/jumps/crouches specials,
 jump-ins, whiff punish, baiting, throws vs blockers; story ladder ramps AI
@@ -25,7 +25,7 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --headless --path . -- --test   (147 PASS / 0 FAIL, 3 runs 2026-12-28)
+Test: godot --headless --path . -- --test   (156 PASS / 0 FAIL, 3 runs 2026-12-28 round 3)
 Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
 6.93 s) play a windowed strike portion at capped speed (3.4x, seek past
 wind-up) inside snappy locks (light 0.45-0.68 s); repeated clips
@@ -49,8 +49,9 @@ RB special, LT ult, right-stick throw, dpad-down crouch (edge-triggered).
 Touch buttons auto-hide on desktop/keyboard, show on first touch, pin via
 select-screen TOUCH button; touch set includes run/crouch/throw/speech/help.
 Select screen has character-art portraits, bigger buttons, 2P/speech/help/touch row.
-2P: arrows move, Up jump, ' dodge, Shift run, , light . heavy / special M ult,
-N throw, ; crouch, Down block.
+2P: arrows move, Up jump, ' dodge, Right-Shift run, , light . heavy / special M ult,
+0 throw, ; crouch, Down block. P1 run is Left-Shift. Gamepad select: dpad/stick
+pick, LB/RB arena, A/Start fight, Y 2P, X story/versus.
 
 Known limits: Unity-cast fingers are fused paddles (no finger wrap on
 weapons); Gina ponytail/jiggle/face unanimated; root travel baked in
@@ -93,3 +94,29 @@ shortened (html/js/wasm no-cache, pck 5 min) so returning players get fresh buil
 CPU evidence: Thema vs Gina seed3 97.6s/3 rounds, specials fired 4/4 attempts
 (no stall), 10 ults; Erica vs Simon 112.2s, hit rate ~71%; story Erica CPU
 beat Milky 2-0, lost MaliceKing 0-2 (ramp works).
+
+Third playtest fix pass (2026-12-28 evening, Gabriel "Fix all errors"):
+DATA economy rebalanced (light 3/heavy 5/taken 2/whiff 0.5/trickle 0.15,
+special 30 DATA, AI spends specials readily and saves past 68, ult whiff
+refund 25, blocked hits farm quarter DATA + guard-break after 6 quick
+blocks): CPU batch ults 2/match versus (was avg 5.9), specials 2-6/match,
+speech 15-22 lines/match (was 40-52), heavy share ~20% (was ~50%).
+Arena foreground cutaway shader clips merged arena meshes camera-side of
+the fight plane in all 10 arenas (Classroom desks no longer hide fighters),
+camera pulled back per arena, ground slab behind fight plane. Simon idle =
+standing-guard window of Block, pingpong-looped; strap repainted to fur.
+Erica face yaw corrected (model faces +X; was back/hair to camera) and
+legs repainted warm golden brown by bone-masked texture edit (outfit/
+katana untouched); Thema face/arms brown skin vs gold armor, ThemaBase no
+longer gold-tinted; Gina gladius shrunk; MaliceKing seated lower.
+Portraits: two-panel sheets cropped to single character, Simon staff
+painted out. Input: 2P throw 0 (was N = P1 mute), Left/Right Shift split,
+gamepad select navigation, held jump no longer auto-rejumps, desktop help
+line always visible. Throw has 0.22 s startup, Milky taunt rare/out-of-
+range, facing resets at round start, single fight_start SFX, seeded
+CPU-vs-CPU runs deterministic (physics-frame combat timing + separate FX
+RNG, verified identical repeat), exit leaks/TTS synth error cleaned.
+Story mid-ladder softened: brain levels 0,1,1,3,3; Damon/MaliceKing
+stats trimmed. CPU evidence: Erica/Simon s1 66.1 s 0-2, 2 ults/4 specials,
+identical on repeat; Thema/Gina s3 2-0, 2 ults/4 specials; story Erica
+beat Milky 2-0, lost Damon/MaliceKing 0-2 (bosses still walls for CPU).
