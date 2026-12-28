@@ -23,7 +23,14 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --path . -- --test   (92 PASS / 0 FAIL; extended harness 672/672)
+Test: godot --path . -- --test   (111 PASS / 0 FAIL)
+Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
+6.93 s) play at speed_scale = clip_length / move lock (cap 6x, lock
+stretches when the cap binds) so full clips play instead of the first
+8-20%; repeated clips force-restart; walk/run speed-matched to move
+speed; winner plays a finisher win pose then idle; per-clip grounding
+offsets ease instead of popping; web preload warms only the selected
+matchup (single-thread export froze warming all 25 fighters).
 Controls: 1 Story / 2 Versus / 3 toggle 2P, Q/E cycle P1, Z/X cycle CPU,
 [ ] arena, Enter start/next rival, A/D move, Shift run, Space hop,
 J light chain, K heavy, L Delta Wave, U ult, C dodge, B block hold,

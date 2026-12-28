@@ -213,6 +213,8 @@ var spoken_log: Array = []
 var hp_announced := {"p1": 100, "cpu": 100}
 const STORY_LADDER := ["Milky","Pink","Damon","Nefarious","MaliceKing"]
 var bound_x := BOUND_X
+var fight_gen := 0  # bumped on every fight/round restart; async guards capture it
+var _preload_requested := {}  # threaded-load paths already requested this session
 
 func _ready() -> void:
 	rng.randomize()
@@ -230,8 +232,8 @@ func _ready() -> void:
 	_build_lights()
 	_build_sfx()
 	_build_bgm()
-	if not cpu_vs_cpu:
-		for r in ROSTER: ResourceLoader.load_threaded_request(_fighter_path(r[0]))  # warm cache, kills first-load hitch
+	if not cpu_vs_cpu and not test_mode and not demo_mode:
+		_preload_matchup()  # selected fighters/arena only (see _preload_matchup)
 	arena_root = Node3D.new(); add_child(arena_root)
 	camera = Camera3D.new(); camera.position = Vector3(0, 1.55, 5.5); camera.near = 2.8  # clip arena foreground (desks/rubble) between camera and fighters
 	add_child(camera)
@@ -272,6 +274,26 @@ func _fighter_path(id: String) -> String:
 		"Gina": return "res://assets/gina.glb"
 		"Milky": return "res://assets/milky.glb"
 		_: return "res://assets/port/fighters/%s.glb" % id
+
+func _preload_matchup() -> void:
+	# Warm ONLY the selected matchup. The old code threaded-requested all
+	# 25 fighters (~147 MB) at boot; the web export is single-threaded
+	# (variant/thread_support=false), so those loads decode on the main
+	# thread and froze the select screen. Two fighters + their weapons +
+	# the selected arena is a few MB and still kills the first-load hitch
+	# for the fight actually picked. Called on every pick change.
+	var paths: Array = [_fighter_path(sel_p1), _fighter_path(sel_cpu),
+		"res://assets/port/arenas/%s.glb" % ARENAS[sel_arena][0]]
+	for id in [sel_p1, sel_cpu]:
+		if id == "Ramon": paths += ["res://assets/port/weapons/RamonMouse.glb",
+			"res://assets/port/weapons/RamonTablet.glb"]
+		else:
+			var w: String = _roster_entry(id)[3]
+			if w != "": paths.append("res://assets/port/weapons/%s.glb" % w)
+	for path in paths:
+		if not _preload_requested.has(path) and ResourceLoader.exists(path):
+			_preload_requested[path] = true
+			ResourceLoader.load_threaded_request(path)
 
 func _fighter_scale(id: String) -> float:
 	# Display height = roster height x1.8 (shipped Erica 2.945m / Gina 2.948m).
@@ -591,7 +613,7 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	if anim:
 		for n in anim.get_animation_list():
 			if n in ["Idle","Walk","Walking","Running","Run","RunForward","RunBack",
-					"StrafeLeft","StrafeRight","KnuckleWalk","KnuckleRun","Block","FlyIdle"]:
+					"KnuckleWalk","KnuckleRun","FlyIdle"]:
 				anim.get_animation(n).loop_mode = Animation.LOOP_LINEAR
 		_make_inplace(anim)
 	# hurt volume (Unity HurtVolume r=0.35, scaled to display size)
@@ -610,10 +632,13 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 		"hp": 100.0, "data": 0.0, "facing": 1.0 if is_player else -1.0,
 		"state": "Idle", "lock": 0.0, "hurt": hurt, "hit": hit, "hit_shape": hts,
 		"chain": 0, "chain_timer": 0.0, "last_move": "", "vy": 0.0, "special_cd": 0.0,
-		"is_player": is_player, "ground_drop": 0.0, "idle_drop": 0.0, "weapon": null, "weapons": [], "board": {}, "board_state": ""}
+		"is_player": is_player, "ground_drop": 0.0, "idle_drop": 0.0, "weapon": null, "weapons": [], "board": {}, "board_state": "",
+		"anim_key": "", "ground_target": 0.0, "ground_cur": 0.0}
 	_ground_fighter(f)
 	_mount_weapon(f)
 	_play(f, "idle")
+	f.ground_cur = f.ground_target  # spawn already grounded, no slide-in
+	f.model.position.y = f.ground_cur
 	return f
 
 func _make_inplace(ap: AnimationPlayer) -> void:
@@ -773,6 +798,19 @@ func _update_board(f: Dictionary, delta: float, snap := false) -> void:
 	w.global_transform = Transform3D(scaled, pos - scaled * (b.center_local as Vector3))
 
 func _process(delta: float) -> void:
+	# Grounding smoothing: per-clip ground offsets differ by up to ~0.8 m
+	# (idle_drop vs shared-bank drop); snapping model.position.y on every
+	# clip change popped fighters up/down. _apply_ground now only sets a
+	# target and the offset eases to it here (~95% in 0.17 s).
+	for f in [p1, cpu]:
+		if f.is_empty() or not is_instance_valid(f.get("model")): continue
+		var target: float = float(f.get("ground_target", 0.0))
+		var cur: float = float(f.get("ground_cur", target))
+		if not is_equal_approx(cur, target):
+			cur += (target - cur) * minf(1.0, 18.0 * delta)
+			if absf(target - cur) < 0.002: cur = target
+			f.ground_cur = cur
+			f.model.position.y = cur
 	if mode == "fight":
 		_update_board(p1, delta)
 		_update_board(cpu, delta)
@@ -806,41 +844,85 @@ const MESHY_CLIPS := ["Idle","VolumeClick","ShortSonicJab","BarrierRaise","BassU
 	"BlasterShot","SpikeGuard","MagmaUpper"]
 
 func _apply_ground(f: Dictionary, clip: String) -> void:
+	# Sets the grounding TARGET only; _process eases model.position.y to
+	# it so clip changes do not pop the fighter up/down by up to ~0.8 m.
 	if not f.model: return
 	if VARIANT_DROP.has(f.id) and VARIANT_DROP[f.id].has(clip):
-		f.model.position.y = -float(VARIANT_DROP[f.id][clip])
+		f.ground_target = -float(VARIANT_DROP[f.id][clip])
 	elif SQUAD_FAMILY_DROP.has(f.id) and SQUAD_FAMILY_DROP[f.id].has(clip):
-		f.model.position.y = -float(SQUAD_FAMILY_DROP[f.id][clip])
+		f.ground_target = -float(SQUAD_FAMILY_DROP[f.id][clip])
 	elif VILLAIN_DROP.has(f.id) and VILLAIN_DROP[f.id].has(clip):
-		f.model.position.y = -float(VILLAIN_DROP[f.id][clip])
+		f.ground_target = -float(VILLAIN_DROP[f.id][clip])
 	elif HERO_DROP.has(f.id) and HERO_DROP[f.id].has(clip):
-		f.model.position.y = -float(HERO_DROP[f.id][clip])
+		f.ground_target = -float(HERO_DROP[f.id][clip])
 	elif f.id == "Pink" and PINK_DROP.has(clip):
-		f.model.position.y = -float(PINK_DROP[clip])
+		f.ground_target = -float(PINK_DROP[clip])
 	elif f.id == "Simon" and SIMON_DROP.has(clip):
-		f.model.position.y = -float(SIMON_DROP[clip])
+		f.ground_target = -float(SIMON_DROP[clip])
 	elif clip == "Idle":
-		f.model.position.y = -float(f.get("idle_drop", 0.0))
+		f.ground_target = -float(f.get("idle_drop", 0.0))
 	elif clip in MESHY_CLIPS:
-		f.model.position.y = 0.0
+		f.ground_target = 0.0
 	else:
-		f.model.position.y = -float(f.get("ground_drop", 0.0))
+		f.ground_target = -float(f.get("ground_drop", 0.0))
 
-func _play(f: Dictionary, key: String, blend := 0.12) -> bool:
-	var ap: AnimationPlayer = f.anim
-	if not ap: return false
-	var n: String = f.map.get(key, "")
-	if n == "" or not ap.has_animation(n): return false
-	if ap.current_animation != n: ap.play(n, blend)
-	_apply_ground(f, n)
-	return true
+# Animation timing (2026-12-28 fix): the unique Meshy clips run ~3 s
+# (Erica's combo 6.93 s) but move locks are 0.26-0.78 s, so at
+# speed_scale 1 only 8-20% of each clip played before idle snapped in.
+# One-shot clips now play at speed_scale = clip_length / lock so the
+# FULL clip fits inside the lock. The speed is capped so motion stays
+# readable; when the cap binds, the returned lock stretches to
+# clip_length / cap instead of truncating the clip. Callers assign the
+# return value to f.lock. Looping clips (idle/walk/run) pass duration 0:
+# idle plays at 1x, walk/run scale to the actual move speed so feet do
+# not slide (stride = metres per cycle at display scale).
+const ANIM_SPEED_CAP := 6.0
+const ANIM_SPEED_MIN := 0.6
+const WALK_STRIDE_M := 2.4
+const RUN_STRIDE_M := 4.8
 
-func _play_named(f: Dictionary, n: String, blend := 0.1) -> bool:
+func _loco_speed(f: Dictionary, key: String, move_speed: float) -> float:
 	var ap: AnimationPlayer = f.anim
-	if not ap or not ap.has_animation(n): return false
-	if ap.current_animation != n: ap.play(n, blend)
-	_apply_ground(f, n)
-	return true
+	var clip: String = f.map.get(key, "")
+	if not ap or clip == "" or not ap.has_animation(clip): return 1.0
+	var stride := RUN_STRIDE_M if key == "run" else WALK_STRIDE_M
+	var spd := move_speed if move_speed > 0.0 else (RUN_SPEED if key == "run" else WALK_SPEED)
+	return clampf(spd * ap.get_animation(clip).length / stride, 0.5, 4.0)
+
+func _play_clip(f: Dictionary, clip: String, blend: float, duration: float,
+		force: bool, key: String, move_speed: float) -> float:
+	# Returns the effective lock seconds for timed clips (0 for loops).
+	var ap: AnimationPlayer = f.anim
+	if not ap or clip == "" or not ap.has_animation(clip): return 0.0
+	_apply_ground(f, clip)
+	var clen: float = ap.get_animation(clip).length
+	var eff := 0.0
+	if duration > 0.0 and clip == "Idle":
+		eff = duration  # block-as-idle fighters: stun lock, idle at 1x
+		ap.speed_scale = 1.0
+	elif duration > 0.0:
+		eff = maxf(duration, clen / ANIM_SPEED_CAP)
+		ap.speed_scale = clampf(clen / eff, ANIM_SPEED_MIN, ANIM_SPEED_CAP)
+	elif key in ["walk", "run"]:
+		ap.speed_scale = _loco_speed(f, key, move_speed)
+	else:
+		ap.speed_scale = 1.0
+	if not force and f.get("anim_key", "") == key \
+			and (ap.current_animation == clip or key in ["block", "idle", "walk", "run"]):
+		return eff  # already on this clip: keep playing / hold end pose (block)
+	if ap.current_animation == clip:
+		ap.stop()  # same clip re-triggered: play() alone would not restart it
+	ap.play(clip, blend)
+	f.anim_key = key
+	return eff
+
+func _play(f: Dictionary, key: String, blend := 0.12, duration := 0.0,
+		force := false, move_speed := -1.0) -> float:
+	return _play_clip(f, f.map.get(key, ""), blend, duration, force, key, move_speed)
+
+func _play_named(f: Dictionary, n: String, blend := 0.1, duration := 0.0,
+		force := false) -> float:
+	return _play_clip(f, n, blend, duration, force, "named:" + n, -1.0)
 
 # ---------- HUD / select ----------
 func _bar(layer: CanvasLayer, pos: Vector2, c: Color, w := 420.0) -> ColorRect:
@@ -905,7 +987,7 @@ func _touch(act: String, down: bool) -> void:
 	if down and mode == "fight" and not round_over and p1.lock <= 0.0:
 		if act == "light": _attack(p1, cpu, false)
 		elif act == "heavy": _attack(p1, cpu, true)
-		elif act == "block": p1.state = "BlockHold"; _play(p1, "block")
+		elif act == "block": p1.state = "BlockHold"; _play(p1, "block", 0.07, 0.45, true)
 	if not down and act == "block" and p1.state == "BlockHold": p1.state = "Idle"
 func _build_select() -> void:
 	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
@@ -944,7 +1026,7 @@ func _build_select() -> void:
 		var ab := Button.new(); ab.text = ARENAS[i][1]
 		ab.position = Vector2(60 + (i % 5) * 240, 552 + (i / 5) * 36); ab.size = Vector2(230, 30)
 		var idx := i
-		ab.pressed.connect(func() -> void: sel_arena = idx; _sfx_named("ui_pick_arena", -9.0); _refresh_select(); _speak("Arena " + ARENAS[idx][1]))
+		ab.pressed.connect(func() -> void: sel_arena = idx; _preload_matchup(); _sfx_named("ui_pick_arena", -9.0); _refresh_select(); _speak("Arena " + ARENAS[idx][1]))
 		select_layer.add_child(ab); sel_arena_btns.append(ab)
 	var start := Button.new(); start.text = "START FIGHT"
 	start.position = Vector2(520, 490); start.size = Vector2(240, 46)
@@ -968,6 +1050,7 @@ func _set_game_mode(m: String) -> void:
 	if m == "Story":
 		if not _roster_entry(sel_p1)[4]: sel_p1 = "Erica"
 		sel_cpu = "Milky"
+	_preload_matchup()
 	_refresh_select()
 
 func _cycle_pick(is_p1: bool, dir: int) -> void:
@@ -981,14 +1064,14 @@ func _pick_p1(id: String) -> void:
 		select_info.text = "Story lead: Erica or Jeremy only"
 		_sfx_named("ui_denied", -9.0); _speak("Story lead is Erica or Jeremy only.", true)
 		return
-	sel_p1 = id; _sfx_fighter({"id": id}, "swing", -11.0); _refresh_select(); _speak("Player 1 " + str(_roster_entry(id)[1]))
+	sel_p1 = id; _preload_matchup(); _sfx_fighter({"id": id}, "swing", -11.0); _refresh_select(); _speak("Player 1 " + str(_roster_entry(id)[1]))
 
 func _pick_cpu(id: String) -> void:
 	if game_mode == "Story":
 		select_info.text = "Story rival is Milky"
 		_sfx_named("ui_denied", -9.0); _speak("Story rival is Milky.", true)
 		return
-	sel_cpu = id; _sfx_fighter({"id": id}, "swing", -11.0, 0.9); _refresh_select(); _speak("Opponent " + str(_roster_entry(id)[1]))
+	sel_cpu = id; _preload_matchup(); _sfx_fighter({"id": id}, "swing", -11.0, 0.9); _refresh_select(); _speak("Opponent " + str(_roster_entry(id)[1]))
 
 func _style_button(b: Button, bg: Color, fg: Color) -> void:
 	var sb := StyleBoxFlat.new(); sb.bg_color = bg
@@ -1022,8 +1105,12 @@ func _refresh_select() -> void:
 
 func _start_fight() -> void:
 	if game_mode == "Story": sel_cpu = STORY_LADDER[story_stage]
-	if not p1.is_empty(): p1.root.queue_free()
-	if not cpu.is_empty(): cpu.root.queue_free()
+	fight_gen += 1  # invalidate async work (strike/win/round timers) from the old fight
+	for w in waves:
+		if is_instance_valid(w.get("area")): w.area.queue_free()
+	waves.clear()
+	if not p1.is_empty() and is_instance_valid(p1.root): p1.root.queue_free()
+	if not cpu.is_empty() and is_instance_valid(cpu.root): cpu.root.queue_free()
 	_build_arena(sel_arena)
 	p1 = _make_fighter(sel_p1, Vector3(-2.5, 0.05, 0), true)
 	cpu = _make_fighter(sel_cpu, Vector3(2.5, 0, 0), false)
@@ -1058,6 +1145,7 @@ func _reset_round_state() -> void:
 		hud.banner.text = ""; hud.banner_sub.text = ""; hud.banner_bg.visible = false
 
 func _start_round() -> void:
+	fight_gen += 1
 	round_num += 1
 	_sfx_named("round_start", -8.0)
 	hp_announced = {"p1": 100, "cpu": 100}
@@ -1065,17 +1153,28 @@ func _start_round() -> void:
 	_reset_round_state()
 	p1.root.position = Vector3(-2.5, 0.05, 0); p1.root.velocity = Vector3.ZERO
 	cpu.root.position = Vector3(2.5, 0, 0); cpu.root.velocity = Vector3.ZERO
+	for f in [p1, cpu]:  # clear win/KO/hurt pose + lock from the last round
+		f.state = "Idle"; f.lock = 0.0; f.chain = 0; f.chain_timer = 0.0; f.vy = 0.0
+		_play(f, "idle", 0.05, 0.0, true)
+		f.ground_cur = f.ground_target; f.model.position.y = f.ground_cur
 
 # ---------- combat (hit volumes) ----------
 func _strike(atk: Dictionary, def: Dictionary, step: Array, heavy: bool) -> void:
 	# Hit volume sized/placed from move radius (Unity HitCombat radius,
 	# display-scaled x1.8); resolve overlap next physics frames.
+	if not is_instance_valid(atk.get("root")) or not is_instance_valid(def.get("root")): return
+	var gen := fight_gen
 	var radius := float(step[5]) * 1.8
 	(atk.hit_shape.shape as SphereShape3D).radius = maxf(radius, 0.45)
 	atk.hit_shape.position = Vector3(0, 1.5, 0.75 + radius * 0.55)
 	atk.hit_shape.disabled = false
 	await get_tree().physics_frame
 	await get_tree().physics_frame
+	# Fight may have restarted during the await, freeing both fighters;
+	# touching atk.hit_shape then was the headless-suite segfault.
+	if gen != fight_gen or not is_instance_valid(atk.get("root")) \
+			or not is_instance_valid(def.get("root")) or not is_instance_valid(atk.get("hit")):
+		return
 	var overlaps: Array = atk.hit.get_overlapping_areas()
 	atk.hit_shape.disabled = true
 	if def.hurt in overlaps:
@@ -1094,17 +1193,17 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 		print("PORT dodged ", def.id); _open_punish(def, 0.85); return
 	if blocking:
 		def.hp = maxf(0.0, def.hp - maxf(1.0, dmg * 0.1))
-		def.lock = maxf(def.lock, 0.22 if heavy else 0.14)  # blockstun
 		def.root.position.x = clampf(def.root.position.x + atk.facing * 0.18, -bound_x, bound_x)
-		_play(def, "block", 0.05)
+		# blockstun lock stretches so the full guard clip plays (see _play_clip)
+		def.lock = maxf(def.lock, _play(def, "block", 0.05, 0.5 if heavy else 0.4, true))
 		_sfx_named("block_heavy" if heavy else "block_2", -7.0, rng.randf_range(0.95, 1.05))
 		_open_punish(def, 0.5)
 	else:
 		def.hp = maxf(0.0, def.hp - dmg)
-		_play(def, "hurt", 0.05)
 		_sfx_fighter(atk, "hit", -4.0 if heavy else -7.0, 0.9 if heavy else rng.randf_range(0.96, 1.08))
 		_sfx_pool("hurt", 4, -13.0)
-		def.state = "Hurt"; def.lock = 0.55 if heavy else 0.4
+		def.state = "Hurt"
+		def.lock = _play(def, "hurt", 0.05, 0.55 if heavy else 0.4, true)
 		def.root.position.x = clampf(def.root.position.x + atk.facing * knock * 0.11,
 			-bound_x, bound_x)
 		if launch > 1.5:
@@ -1129,7 +1228,7 @@ func _apply_hit(atk: Dictionary, def: Dictionary, dmg: float, heavy: bool,
 		_speak("Blocked.")
 	if def.hp <= 0.0:
 		_sfx_named("ko", -4.0); _sfx_named("ko_fall", -6.0)
-		_play(def, "ko", 0.05)
+		def.state = "KO"; def.lock = _play(def, "ko", 0.05, 1.2, true)
 		_end_round(atk.is_player, "K.O.")
 
 func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
@@ -1144,15 +1243,17 @@ func _attack(f: Dictionary, foe: Dictionary, heavy: bool) -> void:
 		idx = f.chain % ms.chain.size()
 		step = ms.chain[idx]
 		f.chain = idx + 1
-		f.chain_timer = float(step[6]) + 0.45  # Unity cancel window grace
 	f.last_move = step[0]
-	f.lock = float(step[6])
 	f.state = "Attack"
 	var clip := _clip_for(f, idx if not heavy else 4, step)
 	if f.id == "Erica" and heavy: clip = "Karen_Combo"
 	elif f.id == "Gina" and heavy: clip = "RoundhouseKick"
 	elif f.id == "Milky" and heavy: clip = "ChestBeat"
-	_play_named(f, clip, 0.07)
+	# Full clip inside the lock (speed-capped; lock stretches if needed),
+	# force-restart so a repeated same clip replays from frame 0.
+	f.lock = _play_named(f, clip, 0.07, float(step[6]), true)
+	if f.lock <= 0.0: f.lock = float(step[6])  # missing clip fallback
+	if not heavy: f.chain_timer = f.lock + 0.45  # Unity cancel window grace
 	_sfx_fighter(f, "swing", -9.0, 0.92 + 0.05 * idx)
 	# lunge + hop (Unity ComboChain lungeSpeed/hop, display scale)
 	var lunge := float(step[4]) * float(step[6]) * 0.55
@@ -1176,8 +1277,9 @@ func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 	f.data -= 30.0; f.special_cd = 2.0
 	var ms := _move_set(f.id)
 	var step: Array = ms.special
-	f.last_move = step[0]; f.lock = float(step[6]); f.state = "Attack"
-	_play_named(f, _clip_for(f, 4, step), 0.07)
+	f.last_move = step[0]; f.state = "Attack"
+	f.lock = _play_named(f, _clip_for(f, 4, step), 0.07, float(step[6]), true)
+	if f.lock <= 0.0: f.lock = float(step[6])
 	var area := Area3D.new(); area.collision_layer = 4; area.collision_mask = 2
 	var cs := CollisionShape3D.new(); var sph := SphereShape3D.new(); sph.radius = 0.55
 	cs.shape = sph; area.add_child(cs)
@@ -1197,8 +1299,8 @@ func _delta_wave(f: Dictionary, foe: Dictionary) -> void:
 func _ult(f: Dictionary, foe: Dictionary) -> void:
 	if f.data < 100.0 or round_over: return
 	f.data = 0.0
-	f.state = "Attack"; f.lock = maxf(f.lock, 0.85); f.last_move = "Chronos Connection"
-	_play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.05)
+	f.state = "Attack"; f.last_move = "Chronos Connection"
+	f.lock = maxf(f.lock, _play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.05, 0.85, true))
 	_sfx_fighter(f, "ult", -4.0); _sfx_named("ult", -10.0)
 	hud.center.text = "CHRONOS CONNECTION"
 	print("PORT ult ", f.id)
@@ -1209,8 +1311,22 @@ func _ult(f: Dictionary, foe: Dictionary) -> void:
 	else:
 		_sfx_named("ult_whiff", -9.0)
 	if not test_mode:
+		var gen := fight_gen
 		await get_tree().create_timer(1.4).timeout
-		if not round_over: hud.center.text = ""
+		if gen == fight_gen and not round_over: hud.center.text = ""
+
+func _win_pose(f: Dictionary) -> void:
+	# Winner used to freeze in whatever pose the last swing ended in.
+	# No dedicated win clips exist in the roster GLBs, so the winner
+	# plays their finisher clip timed over ~1.3 s, then settles to idle
+	# (looping) for the banner / match-end screen.
+	if f.is_empty() or not is_instance_valid(f.get("root")): return
+	var gen := fight_gen
+	f.state = "Win"
+	f.lock = _play_named(f, _clip_for(f, 5, _move_set(f.id).special), 0.08, 1.3, true)
+	await get_tree().create_timer(1.35).timeout
+	if gen != fight_gen or not is_instance_valid(f.get("root")): return
+	if round_over: _play(f, "idle", 0.15, 0.0, true)
 
 func _end_round(player_won: bool, reason: String, draw := false) -> void:
 	if round_over: return
@@ -1227,6 +1343,12 @@ func _end_round(player_won: bool, reason: String, draw := false) -> void:
 	if draw: pass
 	elif player_won: p1_rounds += 1
 	else: cpu_rounds += 1
+	if draw:
+		_play(p1, "idle", 0.12, 0.0, true); _play(cpu, "idle", 0.12, 0.0, true)
+	else:
+		_win_pose(p1 if player_won else cpu)
+		var loser: Dictionary = cpu if player_won else p1
+		if loser.hp > 0.0: _play(loser, "idle", 0.12, 0.0, true)  # TIME win: loser stands down
 	var winner: String = str(_roster_entry(sel_p1)[1] if player_won else _roster_entry(sel_cpu)[1]).to_upper()
 	hud.center.text = ""
 	hud.banner.text = winner + " WINS!"
@@ -1242,8 +1364,9 @@ func _end_round(player_won: bool, reason: String, draw := false) -> void:
 		hud.banner.text = "DRAW!"
 		hud.banner_sub.text = "%s — tied, round replayed" % reason
 		if not test_mode and not demo_mode:
+			var gen := fight_gen
 			await get_tree().create_timer(2.0).timeout
-			_start_round()
+			if gen == fight_gen and round_over: _start_round()
 	elif p1_rounds >= 2 or cpu_rounds >= 2:
 		match_over = true
 		var extra := ""
@@ -1257,8 +1380,9 @@ func _end_round(player_won: bool, reason: String, draw := false) -> void:
 			_roster_entry(sel_p1)[1].to_upper(), p1_rounds, cpu_rounds,
 			_roster_entry(sel_cpu)[1].to_upper()]
 		if not test_mode and not demo_mode:
+			var gen := fight_gen
 			await get_tree().create_timer(2.0).timeout
-			_start_round()
+			if gen == fight_gen and round_over: _start_round()
 
 # ---------- audio / input helpers ----------
 func _build_sfx() -> void:
@@ -1447,11 +1571,12 @@ func _update_p2(delta: float) -> void:
 		elif _pressed(KEY_SLASH): _delta_wave(cpu, p1)
 		elif _pressed(KEY_M): _ult(cpu, p1)
 		elif Input.is_physical_key_pressed(KEY_DOWN):
-			cpu.state = "BlockHold"; _play(cpu, "block")
+			if cpu.state != "BlockHold": _play(cpu, "block", 0.07, 0.45, true)
+			cpu.state = "BlockHold"
 		elif mv != 0.0:
-			cpu.state = "Idle"
+			cpu.state = "Walk"
 			cpu.root.position.x = clampf(cpu.root.position.x + mv * WALK_SPEED * delta, -bound_x, bound_x)
-			_play(cpu, "walk")
+			_play(cpu, "walk", 0.12, 0.0, false, WALK_SPEED)
 		else:
 			cpu.state = "Idle"; _play(cpu, "idle")
 
@@ -1600,21 +1725,23 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 	if can_decide: brain.decide_t = 0.35
 	if side == "cpu": cpu_state = cmd.state
 	if cmd.state == "block" and me.lock <= 0.0:
-		me.state = "BlockHold"; me.lock = 0.35; brain.timer = 1.4; _play(me, "block")
+		me.state = "BlockHold"; brain.timer = 1.4
+		me.lock = _play(me, "block", 0.07, 0.45, true)
 		ai_stats[side].block += 1
 		print("PORT_AI t=%.1f %s BLOCK seen=%d" % [clip_time, side, brain.seen_attacks])
 	elif cmd.state == "dodge" and me.lock <= 0.0:
-		me.state = "Dodge"; me.lock = 0.55; brain.timer = 1.4; _play(me, "dodge", 0.07)
+		me.state = "Dodge"; brain.timer = 1.4
+		me.lock = _play(me, "dodge", 0.07, 0.55, true)
 		_sfx_pool("dodge", 3, -11.0)
 		me.root.position.x = clampf(me.root.position.x - me.facing * 1.4, -bound_x, bound_x)
 		ai_stats[side].dodge += 1
 		print("PORT_AI t=%.1f %s DODGE seen=%d" % [clip_time, side, brain.seen_attacks])
 	elif cmd.state == "jump" and me.lock <= 0.0 and me.root.position.y <= 0.05:
-		me.state = "Jump"; me.lock = 0.25; brain.timer = 0.5
+		me.state = "Jump"; me.lock = 0.25; brain.timer = 0.5  # lock stays short: jump-in attack window
 		brain.jump_cd = rng.randf_range(2.0, 3.5); brain.air_attack_done = false
 		if me.is_player: me.root.velocity.y = 6.8
 		else: me.vy = 6.8
-		_play(me, "jump", 0.07); _sfx_named("jump", -11.0)
+		_play(me, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)  # clip timed to air time
 		ai_stats[side].jump += 1
 		print("PORT_AI t=%.1f %s JUMP dist=%.2f" % [clip_time, side, absf(d)])
 	elif cmd.state == "ult" and me.lock <= 0.0:
@@ -1633,7 +1760,7 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 			ai_stats[side].punish += 1
 			print("PORT_AI t=%.1f %s PUNISH dist=%.2f" % [clip_time, side, absf(d)])
 		if me.id == "Milky" and rng.randf() < 0.2:
-			_play(me, "heavy", 0.07); me.lock = 1.0  # ChestBeat taunt, no damage
+			me.lock = _play(me, "heavy", 0.07, 1.0, true)  # ChestBeat taunt, no damage
 			_sfx_named("taunt_milky", -7.0)
 			print("PORT milky chestbeat taunt")
 		else:
@@ -1645,8 +1772,8 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 			print("PORT_AI t=%.1f %s BAIT dist=%.2f" % [clip_time, side, absf(d)])
 		var spd := RUN_SPEED * 0.85 if cmd.run else WALK_SPEED
 		me.root.position.x = clampf(me.root.position.x + cmd.move * spd * delta, -bound_x, bound_x)
-		if me.is_player: me.state = "Idle"
-		_play(me, "run" if cmd.run else "walk")
+		me.state = "Run" if cmd.run else "Walk"
+		_play(me, "run" if cmd.run else "walk", 0.12, 0.0, false, spd)
 	elif me.lock <= 0.0:
 		if me.state in ["BlockHold", "Dodge"]: me.state = "Idle"
 		_play(me, "idle")
@@ -1664,8 +1791,8 @@ func _physics_process(delta: float) -> void:
 			if _pressed(KEY_E): _cycle_pick(true, 1)
 			if _pressed(KEY_Z): _cycle_pick(false, -1)
 			if _pressed(KEY_X): _cycle_pick(false, 1)
-			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
-			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
+			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
+			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
 			if _pressed(KEY_ENTER): _start_fight()
 		return
 	p1.lock = maxf(0.0, p1.lock - delta)
@@ -1742,11 +1869,12 @@ func _physics_process(delta: float) -> void:
 			elif _pressed(KEY_L) or Input.is_joy_button_pressed(0, JOY_BUTTON_RIGHT_SHOULDER): _delta_wave(p1, cpu)
 			elif _pressed(KEY_U): _ult(p1, cpu)
 			elif _pressed(KEY_C) or Input.is_joy_button_pressed(0, JOY_BUTTON_B):
-				p1.state = "Dodge"; p1.lock = 0.55
-				_play(p1, "dodge", 0.07); _sfx_pool("dodge", 3, -11.0)
+				p1.state = "Dodge"
+				p1.lock = _play(p1, "dodge", 0.07, 0.55, true); _sfx_pool("dodge", 3, -11.0)
 				p1.root.velocity.x = -p1.facing * 6.0
 			elif Input.is_physical_key_pressed(KEY_B) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER):
-				p1.state = "BlockHold"; _play(p1, "block")
+				if p1.state != "BlockHold": _play(p1, "block", 0.07, 0.45, true)
+				p1.state = "BlockHold"
 	if p1.state == "BlockHold" and not Input.is_physical_key_pressed(KEY_B) \
 			and not Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER) \
 			and not test_mode and not demo_mode and not cpu_vs_cpu:
@@ -1759,7 +1887,7 @@ func _physics_process(delta: float) -> void:
 	elif not test_mode and not demo_mode and not round_over \
 			and not cpu_vs_cpu and (Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A)) and p1.lock <= 0.0:
 		p1.root.velocity.y = 6.8
-		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07); _sfx_named("jump", -11.0)
+		p1.state = "Jump"; p1.lock = 0.65; _play(p1, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
 	if cpu_vs_cpu: move = 0.0
 	var running := Input.is_physical_key_pressed(KEY_SHIFT)
 	if p1.lock > 0.0 and p1.state != "Dodge":
@@ -1779,9 +1907,12 @@ func _physics_process(delta: float) -> void:
 	_step_sfx(p1, speed, delta); _step_sfx(cpu, RUN_SPEED if cpu.state == "Run" else (WALK_SPEED if cpu.state in ["Walk", "Idle"] and cpu.lock <= 0.0 and absf(cpu.root.position.x - p1.root.position.x) > 2.2 else 0.0), delta)
 	if p1.lock <= 0.0 and p1.root.is_on_floor() and p1.state != "BlockHold" and not round_over and not board_demo and not cpu_vs_cpu:
 		p1.state = "Idle" if speed < 0.12 else ("Walk" if speed < 4.2 else "Run")
-		_play(p1, "idle" if speed < 0.12 else ("walk" if speed < 4.2 else "run"))
+		_play(p1, "idle" if speed < 0.12 else ("walk" if speed < 4.2 else "run"),
+			0.12, 0.0, false, speed)
 	# waves
 	for w in waves.duplicate():
+		if not is_instance_valid(w.get("area")) or not is_instance_valid(w.def.get("root")):
+			waves.erase(w); continue
 		if w.def == p1 and not w.get("warned", false) and absf(w.area.position.x - p1.root.position.x) < 3.5:
 			w.warned = true
 			_sfx_named("timer_warn", -12.0, 1.4)
@@ -2049,7 +2180,8 @@ func _run_tests() -> void:
 		var lf := _bone_world(p1, "LeftFoot"); var rf := _bone_world(p1, "RightFoot")
 		var bpos: Vector3 = p1.board.pos
 		var xz := Vector2(bpos.x - (lf.x + rf.x) * 0.5, bpos.z - (lf.z + rf.z) * 0.5).length()
-		print("PORT_TEST board ", spec[0], " prog=", use_prog, " best_y=", best_y,
+		print("PORT_TEST board ", spec[0], " prog=", use_prog, " anim=", p1.anim.current_animation,
+			" anim_pos=", p1.anim.current_animation_position, " best_y=", best_y,
 			" state=", p1.board_state, " pos=", bpos, " lf=", lf, " rf=", rf, " xz_off=", xz)
 		_check("board tracks feet " + spec[0], xz < 0.55 and p1.board_state == spec[1]
 			and (spec[1] == "ground" or bpos.y > 0.18))
@@ -2093,9 +2225,11 @@ func _run_tests() -> void:
 	_check("idle_drop small", absf(float(p1.idle_drop)) < 0.30 and absf(float(cpu.idle_drop)) < 0.30)
 	_check("shared drop kept", absf(float(cpu.ground_drop) - 0.52) < 0.01)
 	_play(p1, "idle")
-	_check("idle grounded offset", absf(p1.model.position.y + float(p1.idle_drop)) < 0.001)
+	_check("idle grounded offset", absf(float(p1.ground_target) + float(p1.idle_drop)) < 0.001)
 	_play_named(p1, "Walk", 0.0)
-	_check("walk shared drop offset", absf(p1.model.position.y + float(p1.ground_drop)) < 0.001)
+	_check("walk shared drop offset", absf(float(p1.ground_target) + float(p1.ground_drop)) < 0.001)
+	_process(1.0)  # grounding ease settles on the target
+	_check("grounding settles on target", absf(p1.model.position.y - float(p1.ground_target)) < 0.001)
 	var label3d_found := false
 	for n in p1.root.get_children() + cpu.root.get_children():
 		if n is Label3D: label3d_found = true
@@ -2233,6 +2367,65 @@ func _run_tests() -> void:
 	_check("speech toggle off speaks once", not speech_on and last_spoken.contains("Speech off"))
 	_toggle_speech()
 	_check("speech toggle on", speech_on)
+	# --- animation timing fix (2026-12-28): full clips inside locks ---
+	# Erica light: ~6.9 s combo clip must fit its lock at capped speed.
+	p1.root.position = Vector3(-0.8, 0.05, 0); cpu.root.position = Vector3(0.6, 0, 0)
+	p1.facing = 1.0; p1.lock = 0.0; p1.chain = 0; p1.chain_timer = 0.0; cpu.hp = 100.0
+	_attack(p1, cpu, false)
+	var atk_clip: String = p1.anim.current_animation
+	var atk_len: float = p1.anim.get_animation(atk_clip).length
+	_check("attack clip fits lock (no truncation)",
+		atk_len / p1.anim.speed_scale <= p1.lock + 0.001 and p1.anim.speed_scale <= ANIM_SPEED_CAP
+		and p1.anim.speed_scale > 1.0)
+	print("PORT_TEST anim fit ", atk_clip, " len=", atk_len, " speed=", p1.anim.speed_scale, " lock=", p1.lock)
+	# repeated same clip force-restarts from frame 0
+	p1.anim.seek(atk_len * 0.6, true)
+	p1.lock = 0.0; p1.chain = 0; p1.chain_timer = 0.0
+	_attack(p1, cpu, false)
+	_check("repeated clip restarts", p1.anim.current_animation == atk_clip
+		and p1.anim.current_animation_position < atk_len * 0.1)
+	# hurt/dodge/jump timed fits
+	cpu.state = "Idle"; cpu.hp = 100.0
+	_apply_hit(p1, cpu, 5.0, false)
+	var hurt_len: float = cpu.anim.get_animation(cpu.anim.current_animation).length
+	_check("hurt clip fits lock", hurt_len / cpu.anim.speed_scale <= cpu.lock + 0.001)
+	var dodge_lock := _play(cpu, "dodge", 0.07, 0.55, true)
+	var dodge_len: float = cpu.anim.get_animation(cpu.anim.current_animation).length
+	_check("dodge clip fits lock", dodge_len / cpu.anim.speed_scale <= dodge_lock + 0.001 and dodge_lock >= 0.55)
+	_play(cpu, "jump", 0.07, 0.68, true)
+	var jump_len: float = cpu.anim.get_animation(cpu.anim.current_animation).length
+	_check("jump clip timed to air time", jump_len / cpu.anim.speed_scale <= 0.68 + jump_len / ANIM_SPEED_CAP)
+	# walk/run speed-matched to move speed (no 1x foot slide)
+	_play(cpu, "walk", 0.12, 0.0, false, WALK_SPEED)
+	_check("walk speed matched", is_equal_approx(cpu.anim.speed_scale, _loco_speed(cpu, "walk", WALK_SPEED)))
+	_play(cpu, "run", 0.12, 0.0, false, RUN_SPEED)
+	_check("run speed matched", is_equal_approx(cpu.anim.speed_scale, _loco_speed(cpu, "run", RUN_SPEED)))
+	# grounding eases instead of popping
+	_play(cpu, "idle", 0.12, 0.0, true)
+	cpu.ground_cur = float(cpu.ground_target) + 0.8
+	cpu.model.position.y = cpu.ground_cur
+	_process(0.016)
+	_check("grounding eases, no pop", cpu.model.position.y < float(cpu.ground_target) + 0.8
+		and cpu.model.position.y > float(cpu.ground_target) + 0.3)
+	_process(1.0)
+	_check("grounding settles after ease", absf(cpu.model.position.y - float(cpu.ground_target)) < 0.001)
+	# web preload limited to the selected matchup, not all 25 fighters
+	_preload_requested.clear(); _preload_matchup()
+	_check("preload matchup only (%d paths)" % _preload_requested.size(),
+		_preload_requested.size() <= 5
+		and not _preload_requested.has(_fighter_path("Jeremy"))
+		and _preload_requested.has(_fighter_path(sel_p1)))
+	# stale _strike across a fight restart must not touch freed fighters
+	p1.lock = 0.0; cpu.hp = 100.0
+	_strike(p1, cpu, _move_set(p1.id).chain[0], false)
+	_start_fight()  # frees both fighters mid-strike (old segfault)
+	await get_tree().create_timer(0.4).timeout
+	_check("stale strike guarded, new fight clean", mode == "fight" and cpu.hp == 100.0)
+	# winner plays a win pose instead of freezing
+	p1_rounds = 1; cpu_rounds = 0; round_over = false; match_over = false
+	_end_round(true, "K.O.")
+	_check("winner win pose plays", p1.state == "Win" and p1.anim.current_animation != ""
+		and p1.anim.speed_scale > 0.0)
 	print("PORT_TEST DONE failures=", test_failures)
 	get_tree().quit(1 if test_failures > 0 else 0)
 
@@ -2296,11 +2489,10 @@ func _run_board_demo() -> void:
 	p1.root.rotation.y = PI / 2.0; cpu.root.rotation.y = -PI / 2.0
 	camera.global_position = Vector3(-0.5, 1.15, 4.1)
 	camera.look_at(Vector3(-0.5, 1.0, 0))
-	p1.anim.speed_scale = 1.5
 	for clip in ["BoardDraw", "GrindDash", "KickflipStrike", "RailUpper", "ShieldSpin", "CometSlam"]:
 		hud.move.text = "Thema: " + clip
-		_play_named(p1, clip, 0.05)
 		var clen: float = p1.anim.get_animation(clip).length
+		_play_named(p1, clip, 0.05, clen / 1.5, true)  # 1.5x via timed fit
 		var t := 0.0
 		while t < clen / 1.5:
 			await get_tree().process_frame
