@@ -25,10 +25,27 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: xvfb-run -a godot --path . -- --test   (round 10, 2026-12-29: 216 PASS / 0 FAIL)
+Test: xvfb-run -a godot --path . -- --test   (round 11, 2026-12-29: 221 PASS / 0 FAIL)
 Do NOT use --headless for the suite: round-9 pixel checks read the
 viewport image, which the headless dummy driver never renders (black/
 empty frame = false failures). xvfb gives a real GL framebuffer.
+Round 11 (2026-12-29): duplicate REMATCH gone (NEXT only on a story
+win as NEXT RIVAL; versus/loss centres REMATCH+SELECT); touch set
+dark-backed white-on-black with green edge at 96% (was 45% grey,
+unreadable on bright arenas) and the fight cluster + PAUSE/RESTART
+hide at match end (speech/help/back/mute stay). SW: navigate
+non-OK (500/404) falls back to the cached shell like a network
+throw; Range slices via Blob.slice (no whole-pck arrayBuffer copy);
+complete() skips the index.png splash pixel. Pixel checks average
+5x5 and an empty frame fails loud (no silent skip). Erica: hair
+lifted warm dark-brown on head-weighted near-black texels (black
+blob hid face/torso), skin golden base up, dress/boots green
+saturated + roughness floor (pale wash blob). Simon silver-black
+canon lift (neutral 1.55, matte; was near-black blue). Portraits:
+one framed panel both sides, Erica pure-black plate lifted to
+charcoal-green studio (flood-to-light ate her hair, reverted),
+Milky/JeremyData/MaliceKing lifted; all 25 in one luminance band.
+Web v-6efae0541504.
 Round 10 (2026-12-29): persistence -- story stage/cleared, mode, picks,
 arena, 2P, mute, speech and touch-pin save to user:// on every change
 and reload at boot (CLI args override; scripted/test modes never touch

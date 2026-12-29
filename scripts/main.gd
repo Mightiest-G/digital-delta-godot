@@ -1255,14 +1255,16 @@ uniform vec3 uv2_offset_v = vec3(0.0);
 uniform float ao_uv2 = 0.0;
 uniform float emission_uv2 = 0.0;
 uniform float alpha_scissor_v = 0.0;
-uniform vec3 skin_base = vec3(0.46, 0.21, 0.085);
+uniform vec3 skin_base = vec3(0.52, 0.28, 0.12);
 uniform int skin_mode = 0;
 varying float skin_w;
+varying float head_w;
 void vertex() {
 	// Skin factor baked into vertex color by _apply_skin_shader from the
 	// mesh bone weights (BONE_INDICES in-shader proved unreliable here:
 	// Gina's whole gi recolored black in the round-6 screenshot).
-	skin_w = COLOR.a;  // rgb stays white so vertex color cannot tint albedo
+	skin_w = COLOR.a;
+	head_w = COLOR.r;  // round 11: head-bone weight for the hair lift
 }
 void fragment() {
 	if (!FRONT_FACING) NORMAL = -NORMAL;  // double-sided GLBs: back faces lit black otherwise (Gina gi)
@@ -1275,6 +1277,25 @@ void fragment() {
 	float roughness = roughness_v;
 	if (has_roughness_tex > 0.5) roughness *= dot(texture(roughness_tex, uv), roughness_chan);
 	float lum = dot(col, vec3(0.299, 0.587, 0.114));
+	if (skin_mode == 2) {
+		// Round 11 Erica blob: hair texels are near-black, so the whole
+		// back of her head/torso read as one black mass hiding face,
+		// skin and dress. Lift head-weighted near-black texels to warm
+		// dark brown (strand variation rides the original luminance);
+		// pale face texels (lum > 0.4) never enter this branch.
+		if (head_w > 0.45 && lum < 0.14) {
+			vec3 hair = vec3(0.27, 0.16, 0.09) * (0.55 + lum * 3.2);
+			col = mix(col, hair, 0.88 * smoothstep(0.45, 0.85, head_w));
+			lum = dot(col, vec3(0.299, 0.587, 0.114));
+		}
+		// Dress/boots: pale washed green read as a grey-green blob.
+		// Saturate green-dominant texels and pull the wash down.
+		if (col.g > col.r + 0.03 && col.g > col.b + 0.02) {
+			col = clamp(vec3(lum) + (col - vec3(lum)) * 1.38, 0.0, 1.0);
+			if (lum > 0.55) col *= 0.92;
+			lum = dot(col, vec3(0.299, 0.587, 0.114));
+		}
+	}
 	bool gate = false;
 	if (skin_mode == 0) gate = lum > 0.40 && col.r > col.b + 0.08 && col.r >= col.g - 0.04;
 	// Thema: gold armor/trim is r>>b (even pale gold trim b < 0.48*r);
@@ -1284,7 +1305,7 @@ void fragment() {
 	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;
 	if (gate && metallic < 0.35) {
 		// Smooth bone-weight blend, not a hard 0.45 step (seam line).
-		col = mix(col, skin_base * clamp(lum / 0.78, 0.55, 1.18), 0.92 * smoothstep(0.30, 0.70, skin_w));
+		col = mix(col, skin_base * clamp(lum / 0.78, 0.62, 1.18), 0.92 * smoothstep(0.30, 0.70, skin_w));
 	}
 	ALBEDO = col;
 	ALPHA = tex.a * albedo_col.a;
@@ -1322,7 +1343,9 @@ func _skin_material(std: StandardMaterial3D, mode: int) -> ShaderMaterial:
 	var sm := ShaderMaterial.new(); sm.shader = sh
 	sm.set_shader_parameter("albedo_tex", std.albedo_texture)
 	sm.set_shader_parameter("albedo_col", std.albedo_color)
-	sm.set_shader_parameter("roughness_v", std.roughness)
+	# Round 11: Erica's dress/boots specular-washed to a pale blob;
+	# a roughness floor keeps the green saturated under arena light.
+	sm.set_shader_parameter("roughness_v", maxf(std.roughness, 0.72) if mode == 2 else std.roughness)
 	sm.set_shader_parameter("metallic_v", std.metallic)
 	sm.set_shader_parameter("metallic_specular_v", std.metallic_specular)
 	sm.set_shader_parameter("uv1_scale_v", std.uv1_scale)
@@ -1435,7 +1458,7 @@ func _apply_skin_shader(f: Dictionary) -> void:
 					if hw > 0.45 and (verts[vi].y > face_y or verts[vi].z < 0.02 \
 							or (absf(verts[vi].x) > 0.115 and verts[vi].y > face_y - 0.28)):
 						sw = 0.0
-					colors[vi] = Color(1, 1, 1, sw)
+					colors[vi] = Color(hw, 1, 1, sw)  # r = head weight (hair lift)
 				arrays[Mesh.ARRAY_COLOR] = colors
 				changed = true
 			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -1468,7 +1491,11 @@ func _apply_visual_tint(f: Dictionary) -> void:
 		return
 	match f.id:
 		"MaliceKing": tint = Color(1.25, 1.12, 1.35)
-		"Simon": tint = Color(1.02, 1.08, 1.22)  # blue-grey gorilla
+		# Round 11: Simon read near-black against bright arenas
+		# (face/fur form lost). Canon (Gabriel Dec 29): silver-black
+		# fur — neutral silver lift + matte finish, no blue cast;
+		# still clearly darker than Milky's warm brown.
+		"Simon": tint = Color(1.55, 1.55, 1.58); rough = 0.85
 		"Milky": tint = Color(1.22, 0.90, 0.66)  # warm brown monkey
 		"Mobius": tint = Color(0.76, 0.70, 1.22)  # violet-black fiend
 		"Oscur": tint = Color(1.18, 1.02, 1.30)
@@ -2064,9 +2091,12 @@ func _build_hud() -> void:
 	# (was covering the lower quarter of every screenshot); first screen
 	# touch shows it, any key hides it, select-screen TOUCH button pins it.
 	hud.touch_btns = {}
-	# Round 4: 88x62 at 45% opacity in edge clusters (100x80 at 62%
-	# covered the lower fighters); BACK/MUTE added so touch players
-	# can leave or silence a match mid-fight.
+	# Round 4: 88x62 in edge clusters (100x80 covered the lower
+	# fighters); BACK/MUTE added so touch players can leave or silence
+	# a match mid-fight. Round 11: 45% opacity grey-on-bright-arena
+	# was unreadable (contrast) and the full cluster crowded the
+	# match-end buttons — dark backing + white text + green edge at
+	# near-full opacity, and the fight cluster hides at match end.
 	for spec in [["LEFT",8,560,"left"],["RIGHT",100,560,"right"],
 			["RUN",8,492,"run"],["JUMP",100,492,"jump"],
 			["DODGE",8,424,"dodge"],["CROUCH",100,424,"crouch"],
@@ -2079,7 +2109,19 @@ func _build_hud() -> void:
 		var tb := Button.new(); tb.text = spec[0]
 		tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(88, 62)
 		tb.add_theme_font_size_override("font_size", 15)
-		tb.modulate.a = 0.45; tb.focus_mode = Control.FOCUS_NONE
+		var tsb := StyleBoxFlat.new()
+		tsb.bg_color = Color(0.02, 0.05, 0.04, 0.82)
+		tsb.border_color = Color(0.35, 0.95, 0.55, 0.9)
+		tsb.set_border_width_all(2); tsb.set_corner_radius_all(10)
+		tb.add_theme_stylebox_override("normal", tsb)
+		var tsb_down := tsb.duplicate() as StyleBoxFlat
+		tsb_down.bg_color = Color(0.08, 0.35, 0.18, 0.92)
+		tb.add_theme_stylebox_override("pressed", tsb_down)
+		tb.add_theme_stylebox_override("hover", tsb)
+		tb.add_theme_color_override("font_color", Color.WHITE)
+		tb.add_theme_color_override("font_pressed_color", Color.WHITE)
+		tb.add_theme_color_override("font_hover_color", Color.WHITE)
+		tb.modulate.a = 0.96; tb.focus_mode = Control.FOCUS_NONE
 		layer.add_child(tb)
 		hud.touch_btns[spec[3]] = tb
 		var act: String = spec[3]
@@ -2121,11 +2163,20 @@ func _build_hud() -> void:
 	hud.help.add_theme_constant_override("outline_size", 6)
 
 var touch_held := {}
+const TOUCH_MATCH_END_KEEP := ["speech", "help", "back", "mute"]
+func _refresh_touch_visibility() -> void:
+	# Round 11 crowd: at match end the fight cluster + PAUSE/RESTART
+	# sat under/around REMATCH/SELECT/NEXT (RESTART even duplicated
+	# REMATCH). Only speech/help/back/mute stay; the rest return
+	# when the next round starts.
+	if hud.has("touch_btns"):
+		for act in hud.touch_btns:
+			hud.touch_btns[act].visible = touch_visible \
+					and (not match_over or act in TOUCH_MATCH_END_KEEP)
 func _set_touch_visible(v: bool) -> void:
 	touch_visible = v
 	if not v: touch_held.clear()  # hiding mid-press never fires button_up: no stuck move/block
-	if hud.has("touch_btns"):
-		for b in hud.touch_btns.values(): b.visible = v
+	_refresh_touch_visibility()
 	if hud.has("help"): hud.help.visible = not v  # touch set replaces the help line
 	if hud.has("help_bg"): hud.help_bg.visible = not v
 func _advance_match() -> void:
@@ -2240,6 +2291,10 @@ func _portrait_modulate(id: String) -> Color:
 	match id:
 		"Erica", "EricaCombat": return Color(1.14, 1.05, 0.92)
 		"Milky": return Color(1.22, 1.20, 1.16)
+		# Round 11 consistency: the dark-studio portraits sat a full
+		# stop under the light-background majority on the same panel.
+		"Simon": return Color(1.18, 1.18, 1.19)  # silver-black fur, neutral lift
+		"JeremyData", "MaliceKing": return Color(1.12, 1.12, 1.14)
 		_: return Color.WHITE
 func _build_select() -> void:
 	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
@@ -2269,6 +2324,12 @@ func _build_select() -> void:
 	_label(select_layer, Vector2(750, 112), 20, "CPU / PLAYER 2")
 	# Portrait previews (character art, center column)
 	for py in [110, 294]:
+		# Round 11: identical dark frame + light panel both sides, so
+		# every portrait presents the same way whatever its source bg.
+		var frame := ColorRect.new()
+		frame.position = Vector2(558, py - 3); frame.size = Vector2(164, 164)
+		frame.color = Color(0.16, 0.20, 0.24)
+		select_layer.add_child(frame)
 		var panel := ColorRect.new()
 		panel.position = Vector2(561, py); panel.size = Vector2(158, 158)
 		panel.color = Color(0.88, 0.90, 0.93)  # one light panel both sides (portraits share light bg; black vs white mismatched)
@@ -3747,11 +3808,17 @@ func _update_hud() -> void:
 	hud.cpu_data.position.x = 953.0 + (294.0 - hud.cpu_data.size.x)
 	hud.timer.text = str(int(ceil(timer_left)))
 	if hud.has("next_btn"):
-		hud.next_btn.visible = match_over
+		# Round 11: NEXT duplicated REMATCH outside a story win (two
+		# REMATCH buttons side by side). NEXT only exists when there
+		# is a next rival; otherwise REMATCH/SELECT centre as a pair.
+		var story_next: bool = match_over and game_mode == "Story" and p1_rounds >= 2
+		hud.next_btn.visible = story_next
+		hud.next_btn.text = "NEXT RIVAL"
 		hud.rematch_btn.visible = match_over
 		hud.select_btn.visible = match_over
-		if match_over:
-			hud.next_btn.text = "NEXT RIVAL" if game_mode == "Story" and p1_rounds >= 2 else "REMATCH"
+		hud.rematch_btn.position.x = 140.0 if story_next else 400.0
+		hud.select_btn.position.x = 900.0 if story_next else 660.0
+		_refresh_touch_visibility()
 	hud.rounds.text = "ROUND %d  %s %d — %d %s  ARENA %s%s" % [round_num,
 		_roster_entry(sel_p1)[1].to_upper(), p1_rounds, cpu_rounds,
 		_roster_entry(sel_cpu)[1].to_upper(), ARENAS[sel_arena][1],
@@ -3769,11 +3836,17 @@ func _quit_clean(code := 0) -> void:
 	get_tree().quit(code)
 
 func _lum_at(img: Image, world: Vector3) -> float:
+	# Round 11: 5x5 average, not one pixel — a single texel/stripe
+	# could pass or fail the blob/ring checks by luck (pixel skip).
 	var px := camera.unproject_position(world)
-	var x := clampi(int(px.x), 0, img.get_width() - 1)
-	var y := clampi(int(px.y), 0, img.get_height() - 1)
-	var c := img.get_pixel(x, y)
-	return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+	var cx := clampi(int(px.x), 2, img.get_width() - 3)
+	var cy := clampi(int(px.y), 2, img.get_height() - 3)
+	var total := 0.0
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			var c := img.get_pixel(cx + dx, cy + dy)
+			total += 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+	return total / 25.0
 
 func _save_shot(path: String) -> void:
 	await get_tree().create_timer(0.5).timeout
@@ -4243,7 +4316,9 @@ func _run_tests() -> void:
 	# touch set complete + usable size + block holds
 	_check("touch buttons full set sized", hud.touch_btns.size() == 18
 		and hud.touch_btns.light.size.x == 88 and hud.touch_btns.ult.size.y == 62
-		and hud.touch_btns.light.modulate.a < 0.5
+		and hud.touch_btns.light.modulate.a > 0.9
+		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a > 0.75
+		and hud.touch_btns.light.get_theme_color("font_color") == Color.WHITE
 		and hud.touch_btns.has("back") and hud.touch_btns.has("mute")
 		and hud.touch_btns.has("throw") and hud.has("next_btn")
 		and hud.has("rematch_btn") and hud.has("select_btn"))
@@ -4623,6 +4698,9 @@ func _run_tests() -> void:
 	await get_tree().create_timer(0.35).timeout
 	for i in 3: await get_tree().process_frame
 	var shot := get_viewport().get_texture().get_image()
+	# No silent pixel skip: an empty frame (headless dummy driver)
+	# fails loud instead of the pixel checks passing by absence.
+	_check("pixel frame actually rendered", shot != null and shot.get_width() > 100)
 	var floor_lum := _lum_at(shot, Vector3(-3.7, 0, 0.75))
 	var blob_lum := (_lum_at(shot, Vector3(-2.18, 0, 0.18)) + _lum_at(shot, Vector3(-2.62, 0, 0.18))) * 0.5
 	var ring_centre := _lum_at(shot, Vector3(0, 0, -0.1))
@@ -4640,8 +4718,27 @@ func _run_tests() -> void:
 			var mc := milky_img.get_pixel(xx, yy); m_lum += 0.2126 * mc.r + 0.7152 * mc.g + 0.0722 * mc.b
 	m_lum /= 1024.0
 	print("PORT portrait erica_rgb=", e_sum / 1024.0, " milky_lum=", m_lum)
-	_check("erica portrait warm/golden + modulate", e_sum.x > e_sum.z * 1.35 and _portrait_modulate("Erica").r > 1.1 and _portrait_modulate("Erica").b < 1.0)
-	_check("milky portrait readable, not black + modulate", m_lum > 0.24 and _portrait_modulate("Milky").r > 1.15)
+	# Round 11: Erica's pure-black portrait lifted to a charcoal-green
+	# studio backdrop (flood-to-light ate her hair — same near-black;
+	# verified by eye and reverted). Warm modulate kept for skin.
+	_check("erica portrait lifted studio bg + warm modulate", e_sum.x / 1024.0 > 0.28 and _portrait_modulate("Erica").r > 1.1 and _portrait_modulate("Erica").b < 1.0)
+	_check("milky portrait readable, not black + modulate", m_lum > 0.30 and _portrait_modulate("Milky").r > 1.15)
+	# Portrait consistency: every roster portrait in one luminance
+	# band on the shared panel (no black/scene outliers).
+	var portrait_band := true
+	for r in ROSTER:
+		var pimg: Image = (load(_portrait_path(r[0])) as Texture2D).get_image()
+		pimg.resize(16, 16)
+		var pl := 0.0
+		for yy in 16:
+			for xx in 16:
+				var pc := pimg.get_pixel(xx, yy)
+				pl += 0.2126 * pc.r + 0.7152 * pc.g + 0.0722 * pc.b
+		pl /= 256.0
+		if pl < 0.32 or pl > 0.92:
+			portrait_band = false
+			print("PORT portrait outlier ", r[0], " lum=", pl)
+	_check("portraits one luminance band (25)", portrait_band)
 	# Edge snapshot: repeated reads in one frame agree (no refire), and
 	# flush clears any pending edge.
 	_poll_input_edges()
@@ -4701,6 +4798,23 @@ func _run_tests() -> void:
 	touch_held["left"] = true
 	_set_touch_visible(false)
 	_check("touch hide clears stuck holds", touch_held.is_empty() and speech_on)
+	# --- round-11 regressions ---
+	# Duplicate REMATCH: versus match end shows REMATCH + SELECT only.
+	_update_hud()
+	_check("no duplicate REMATCH at versus match end", match_over
+		and hud.rematch_btn.visible and hud.select_btn.visible
+		and not hud.next_btn.visible and hud.next_btn.text == "NEXT RIVAL")
+	# Touch crowd: fight cluster hides at match end, utility stays.
+	_set_touch_visible(true)
+	_check("touch fight cluster hides at match end",
+		not hud.touch_btns.light.visible and not hud.touch_btns.left.visible
+		and not hud.touch_btns.restart.visible and not hud.touch_btns.pause.visible
+		and hud.touch_btns.speech.visible and hud.touch_btns.back.visible)
+	match_over = false; round_over = false
+	_update_hud()
+	_check("touch cluster returns next round + buttons hide",
+		hud.touch_btns.light.visible and not hud.rematch_btn.visible)
+	_set_touch_visible(false)
 	_back_to_select()
 	print("PORT_TEST DONE failures=", test_failures)
 	# Same exit cleanup as CPU matches (intermittent 2-ObjectDB leak).
