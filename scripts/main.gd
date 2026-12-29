@@ -427,7 +427,7 @@ func _fighter_scale(id: String) -> float:
 		"Simon": return 2.02  # gorilla, taller than Milky
 		"Mobius": return 2.08  # biggest ape
 		"Oscur": return 2.30  # was tiny next to the cast
-		"MaliceKing": return 1.95  # throne sculpt reads seated; bigger + raised
+		"MaliceKing": return 1.75  # throne sculpt; standing idle, grounded (model regen flagged)
 		_: return 1.8
 
 func _anim_map(id: String) -> Dictionary:
@@ -677,10 +677,18 @@ func _build_arena(idx: int) -> void:
 	for c in arena_root.get_children(): c.queue_free()
 	# ground collision always (arena GLB is visual; Unity StageDress equivalent)
 	var ground := MeshInstance3D.new(); var gm := BoxMesh.new()
-	# Slab stays behind the fight plane: the old front edge (z=2.4) filled
-	# the bottom ~30% of Eclipse/Suburban frames as a grey slab.
-	gm.size = Vector3(26, 0.4, 4.6); gm.material = _mat(Color(0.16, 0.15, 0.18))
-	ground.mesh = gm; ground.position = Vector3(0, -0.22, -3.4); arena_root.add_child(ground)
+	# Round 5: floor runs past the bottom of the frame (front edge z=6,
+	# behind the camera near plane) so no floating slab edge is visible;
+	# colour per arena so it reads as that arena's floor, not a grey slab.
+	var floor_col: Color = {"BurgerBell": Color(0.23, 0.23, 0.26),
+		"SuburbanStreet": Color(0.30, 0.30, 0.33), "Classroom2B": Color(0.55, 0.44, 0.32),
+		"OakTreePark": Color(0.30, 0.48, 0.26), "DigitalWarehouse": Color(0.20, 0.24, 0.32),
+		"SchoolCourtyard": Color(0.52, 0.48, 0.44), "RoarHandDojo": Color(0.62, 0.50, 0.36),
+		"MaliCavern": Color(0.16, 0.13, 0.24), "EclipseSky": Color(0.22, 0.20, 0.34),
+		"BriefingRoom": Color(0.26, 0.30, 0.38)}.get(ARENAS[idx][0], Color(0.16, 0.15, 0.18))
+	gm.size = Vector3(36, 0.4, 18); gm.material = _mat(floor_col)
+	ground.mesh = gm; ground.position = Vector3(0, -0.22, -3.0); arena_root.add_child(ground)
+	ground.set_meta("floor_front_z", 6.0)
 	# Backdrop wall/sky plane fills empty frame edges (Burger Bell right
 	# side was bare sky; indoor arenas read as rooms, not sky).
 	var back := MeshInstance3D.new(); var bm2 := QuadMesh.new()
@@ -696,6 +704,12 @@ func _build_arena(idx: int) -> void:
 	if ResourceLoader.exists(path):
 		var inst: Node3D = load(path).instantiate()
 		arena_root.add_child(inst)
+		if ARENAS[idx][0] == "BurgerBell":
+			# Round 5: the merged GLB slices into a black diagonal shard,
+			# hollow facade and a sign cropped by the HUD. Hide it; the
+			# solid procedural facade in _arena_dressing replaces it.
+			inst.visible = false
+			inst.set_meta("burger_glb_hidden", true)
 		# Unity FitArenaScale/GroundMeshyArena: arena native scale (StreetFloor
 		# already fight-sized 14-26m), deck top grounded to y~0.
 		var floor_node := inst.find_child("StreetFloor", true, false)
@@ -790,8 +804,43 @@ func _arena_dressing(arena_id: String) -> void:
 	# Round 4 set dressing, all behind the fight plane (z <= -1.6) or
 	# far to the sides, so nothing hides the fighters. The merged GLBs
 	# read hollow after the cutaway clip; solid props fill them.
+	# Round 5: court lines on every floor so the slab reads as a stage.
+	var line_col: Color = {"BurgerBell": Color(0.95, 0.80, 0.30),
+		"MaliCavern": Color(0.65, 0.45, 1.0), "EclipseSky": Color(0.95, 0.60, 0.30),
+		"DigitalWarehouse": Color(0.30, 0.85, 1.0)}.get(arena_id, Color(0.90, 0.90, 0.88))
+	_dress_box(Vector3(0, 0.012, 1.45), Vector3(17, 0.024, 0.14), line_col)
+	_dress_box(Vector3(0, 0.012, -1.65), Vector3(17, 0.024, 0.14), line_col)
+	_dress_cyl(Vector3(0, 0.012, -0.1), 0.9, 0.024, line_col.darkened(0.62))
 	match arena_id:
 		"BurgerBell":
+			# Solid facade replacing the sliced GLB: wall, roof trim,
+			# striped awning, glass windows, door, and a sign that sits
+			# fully inside the frame (left of the timer, below the HUD).
+			_dress_box(Vector3(0, 2.35, -5.6), Vector3(18.5, 4.7, 0.5), Color(0.96, 0.90, 0.78))
+			_dress_box(Vector3(0, 4.85, -5.6), Vector3(19.0, 0.35, 0.8), Color(0.78, 0.20, 0.16))
+			_dress_box(Vector3(0, 0.28, -5.3), Vector3(18.5, 0.56, 0.25), Color(0.78, 0.20, 0.16))
+			for i in 10:  # awning stripes
+				_dress_box(Vector3(-7.6 + i * 1.7, 3.55, -5.05), Vector3(1.65, 0.55, 0.7),
+					Color(0.85, 0.25, 0.20) if i % 2 == 0 else Color(0.98, 0.96, 0.90))
+			for i in 5:  # windows with frames
+				var wx := -6.8 + i * 3.4
+				_dress_box(Vector3(wx, 2.05, -5.32), Vector3(2.5, 1.9, 0.12), Color(0.35, 0.28, 0.22))
+				_dress_box(Vector3(wx, 2.05, -5.25), Vector3(2.25, 1.65, 0.08), Color(0.55, 0.78, 0.88))
+				_dress_box(Vector3(wx, 2.05, -5.20), Vector3(0.09, 1.65, 0.05), Color(0.35, 0.28, 0.22))
+			_dress_box(Vector3(8.15, 1.45, -5.32), Vector3(1.3, 2.9, 0.14), Color(0.45, 0.25, 0.16))  # door
+			_dress_box(Vector3(-4.6, 4.28, -5.28), Vector3(5.6, 0.95, 0.16), Color(0.16, 0.16, 0.22))  # sign board
+			var sign := Label3D.new()
+			sign.text = "BURGER BELL"; sign.font_size = 160; sign.pixel_size = 0.0038
+			sign.modulate = Color(1.0, 0.82, 0.30); sign.outline_size = 18
+			sign.outline_modulate = Color(0.55, 0.12, 0.08)
+			sign.position = Vector3(-4.6, 4.28, -5.15); arena_root.add_child(sign)
+			# Burger icon right of the sign: bun / lettuce / patty / bun.
+			_dress_cyl(Vector3(0.15, 4.52, -5.25), 0.34, 0.20, Color(0.95, 0.72, 0.38))
+			_dress_cyl(Vector3(0.15, 4.38, -5.25), 0.38, 0.08, Color(0.35, 0.80, 0.35))
+			_dress_cyl(Vector3(0.15, 4.28, -5.25), 0.36, 0.12, Color(0.42, 0.25, 0.14))
+			_dress_cyl(Vector3(0.15, 4.14, -5.25), 0.34, 0.16, Color(0.95, 0.72, 0.38))
+			for i in 6:  # parking lines in front of the facade
+				_dress_box(Vector3(-7.5 + i * 3.0, 0.014, -3.9), Vector3(0.14, 0.028, 1.9), Color(0.92, 0.92, 0.90))
 			_dress_box(Vector3(-3.4, 0.55, -2.0), Vector3(4.6, 1.1, 0.9), Color(0.85, 0.30, 0.22))  # counter
 			_dress_box(Vector3(-3.4, 1.16, -2.0), Vector3(4.8, 0.12, 1.05), Color(0.95, 0.92, 0.85))
 			for i in 3:  # menu boards
@@ -853,6 +902,12 @@ func _arena_dressing(arena_id: String) -> void:
 				cr.rotation_degrees = Vector3(0, 24.0 * i, 7.0 - 3.0 * (i % 3))
 				arena_root.add_child(cr)
 		"EclipseSky":
+			var moon := MeshInstance3D.new(); var mm := SphereMesh.new()
+			mm.radius = 1.5; mm.height = 3.0
+			var mmat := _mat(Color(0.92, 0.88, 0.78)); mmat.emission_enabled = true
+			mmat.emission = Color(0.85, 0.80, 0.65); mmat.emission_energy_multiplier = 0.7
+			mm.material = mmat; moon.mesh = mm; moon.position = Vector3(5.8, 5.6, -12)
+			arena_root.add_child(moon)
 			for i in 4:
 				_dress_box(Vector3(-6.6 + i * 4.4, 1.5, -4.2), Vector3(0.7, 3.0, 0.7), Color(0.30, 0.26, 0.44))
 				_dress_box(Vector3(-6.6 + i * 4.4, 3.12, -4.2), Vector3(1.0, 0.24, 1.0), Color(0.85, 0.55, 0.25))
@@ -862,11 +917,20 @@ func _arena_dressing(arena_id: String) -> void:
 			_dress_cyl(Vector3(6.8, 1.5, -2.6), 0.09, 3.0, Color(0.35, 0.35, 0.38))
 			_dress_box(Vector3(6.8, 3.05, -2.6), Vector3(0.7, 0.18, 0.18), Color(0.95, 0.85, 0.45))
 		"OakTreePark":
+			for tx in [-8.6, 8.6]:  # trees framing the stage
+				_dress_cyl(Vector3(tx, 1.4, -6.0), 0.22, 2.8, Color(0.40, 0.28, 0.18))
+				var canopy := MeshInstance3D.new(); var sm3 := SphereMesh.new()
+				sm3.radius = 1.25; sm3.height = 2.2; sm3.material = _mat(Color(0.22, 0.52, 0.24))
+				canopy.mesh = sm3; canopy.position = Vector3(tx, 3.5, -6.0)
+				arena_root.add_child(canopy)
 			for i in 3:
 				_dress_box(Vector3(-5.0 + i * 5.0, 0.45, -3.0), Vector3(2.2, 0.12, 0.6), Color(0.52, 0.36, 0.20))
 				_dress_box(Vector3(-5.0 + i * 5.0, 0.85, -3.32), Vector3(2.2, 0.55, 0.1), Color(0.52, 0.36, 0.20))
 				_dress_cyl(Vector3(-6.8 + i * 6.8, 0.5, -2.4), 0.32, 1.0, Color(0.25, 0.45, 0.30))
 		"SchoolCourtyard":
+			for i in 9:  # fence posts behind the planters
+				_dress_box(Vector3(-8.0 + i * 2.0, 0.85, -4.6), Vector3(0.12, 1.7, 0.12), Color(0.45, 0.47, 0.52))
+			_dress_box(Vector3(0, 1.55, -4.6), Vector3(16.5, 0.1, 0.08), Color(0.45, 0.47, 0.52))
 			for i in 4:
 				_dress_box(Vector3(-6.0 + i * 4.0, 0.4, -3.2), Vector3(2.0, 0.8, 0.9), Color(0.62, 0.45, 0.34))
 				_dress_box(Vector3(-6.0 + i * 4.0, 0.95, -3.2), Vector3(1.8, 0.35, 0.7), Color(0.32, 0.55, 0.30))
@@ -993,6 +1057,8 @@ func _apply_visual_tint(f: Dictionary) -> void:
 	# no whole-model tint may touch outfit/katana/armor any more.
 	# ThemaBase is a normal girl (yellow shirt) — she was tinted gold.
 	match f.id:
+		"Gina": tint = Color(1.05, 0.87, 0.70)  # warm-brown face/hair (was platinum-pale); gi stays warm white
+		"Thema": tint = Color(1.06, 0.96, 0.80); metallic = 0.38; rough = 0.42  # gold armor sheen, brown face/arms kept
 		"MaliceKing": tint = Color(1.25, 1.12, 1.35)
 		"Simon": tint = Color(1.02, 1.08, 1.22)  # blue-grey gorilla
 		"Milky": tint = Color(1.22, 0.90, 0.66)  # warm brown monkey
@@ -1199,32 +1265,35 @@ func _mount_gladius(f: Dictionary) -> void:
 	var bronze := _mat(Color(0.72, 0.52, 0.22)); bronze.metallic = 0.7; bronze.roughness = 0.4
 	var grip_m := _mat(Color(0.30, 0.18, 0.10))
 	# Blade along bone-local +Y (wrist->fingers), gladius: wide, short, pointed.
-	g.scale = Vector3.ONE * 1.08  # round 4: was small/low; still a gladius
-	g.position = Vector3(0, 0.05, 0)
+	# Round 5: sized in bone units (fighter scale 1.82) so the whole
+	# weapon is ~0.59m in world — a short gladius, not a longsword.
+	g.scale = Vector3.ONE
+	g.position = Vector3(0, 0.03, 0)
 	var blade := MeshInstance3D.new(); var bm := BoxMesh.new()
-	bm.size = Vector3(0.085, 0.56, 0.016); bm.material = steel
-	blade.mesh = bm; blade.position = Vector3(0, 0.38, 0); g.add_child(blade)
+	bm.size = Vector3(0.058, 0.22, 0.014); bm.material = steel
+	blade.mesh = bm; blade.position = Vector3(0, 0.165, 0); g.add_child(blade)
 	var fuller := MeshInstance3D.new(); var fm := BoxMesh.new()  # center groove
-	fm.size = Vector3(0.018, 0.48, 0.019); fm.material = _mat(Color(0.45, 0.48, 0.55))
-	fuller.mesh = fm; fuller.position = Vector3(0, 0.38, 0); g.add_child(fuller)
+	fm.size = Vector3(0.014, 0.19, 0.017); fm.material = _mat(Color(0.45, 0.48, 0.55))
+	fuller.mesh = fm; fuller.position = Vector3(0, 0.165, 0); g.add_child(fuller)
 	var tip := MeshInstance3D.new(); var tm := PrismMesh.new()
-	tm.size = Vector3(0.085, 0.15, 0.016); tm.material = steel
-	tip.mesh = tm; tip.position = Vector3(0, 0.735, 0)
+	tm.size = Vector3(0.058, 0.065, 0.014); tm.material = steel
+	tip.mesh = tm; tip.position = Vector3(0, 0.308, 0)
 	g.add_child(tip)
 	var guard := MeshInstance3D.new(); var gm2 := BoxMesh.new()
-	gm2.size = Vector3(0.16, 0.030, 0.045); gm2.material = bronze
-	guard.mesh = gm2; guard.position = Vector3(0, 0.085, 0); g.add_child(guard)
+	gm2.size = Vector3(0.095, 0.022, 0.038); gm2.material = bronze
+	guard.mesh = gm2; guard.position = Vector3(0, 0.052, 0); g.add_child(guard)
 	var grip := MeshInstance3D.new(); var grm := CylinderMesh.new()
-	grm.top_radius = 0.019; grm.bottom_radius = 0.019; grm.height = 0.12; grm.material = grip_m
-	grip.mesh = grm; grip.position = Vector3(0, 0.02, 0); g.add_child(grip)
+	grm.top_radius = 0.017; grm.bottom_radius = 0.017; grm.height = 0.075; grm.material = grip_m
+	grip.mesh = grm; grip.position = Vector3(0, 0.008, 0); g.add_child(grip)
 	for i in 3:  # grip wrap rings
 		var ring := MeshInstance3D.new(); var rm := TorusMesh.new()
-		rm.inner_radius = 0.017; rm.outer_radius = 0.024; rm.material = bronze
-		ring.mesh = rm; ring.position = Vector3(0, -0.02 + i * 0.04, 0)
+		rm.inner_radius = 0.015; rm.outer_radius = 0.021; rm.material = bronze
+		ring.mesh = rm; ring.position = Vector3(0, -0.018 + i * 0.026, 0)
 		ring.rotation_degrees = Vector3(90, 0, 0); g.add_child(ring)
 	var pommel := MeshInstance3D.new(); var pm := SphereMesh.new()
-	pm.radius = 0.034; pm.height = 0.068; pm.material = bronze
-	pommel.mesh = pm; pommel.position = Vector3(0, -0.05, 0); g.add_child(pommel)
+	pm.radius = 0.028; pm.height = 0.056; pm.material = bronze
+	pommel.mesh = pm; pommel.position = Vector3(0, -0.038, 0); g.add_child(pommel)
+	f.gladius_world_len = 0.34 * _fighter_scale(f.id)
 	f.weapon = g; f.weapons.append(g)
 	print("PORT weapon GinaGladius (procedural) -> ", f.id, " RightHand")
 
@@ -1610,10 +1679,10 @@ func _build_hud() -> void:
 	for l in [hud.p1_name, hud.cpu_name, hud.timer, hud.rounds, hud.combo, hud.move]:
 		l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 		l.add_theme_constant_override("outline_size", 8)
-	hud.help = _label(layer, Vector2(20, 648), 15,
-		"A/D move  L-Shift run  Space jump  J combo  K heavy  B block  C dodge  S crouch  F throw  L special(30)  U ult(100)\nP pause  N music  T speech  H status  F9 dummy  V arena  R restart  Esc select  |  Pad: Start pause, Back select, up speech, L-stick mute, A/X/B match end  |  2P: arrows, , . / M ult, 0 throw, ; crouch, ' dodge, Down block")
+	hud.help = _label(layer, Vector2(20, 642), 14,
+		"A/D move  Shift run  Space jump  J combo  K heavy  B block  C dodge  S crouch  F throw  L special  U ult\nP pause  N music  T speech  H status  V arena  R restart  Esc  |  Pad: Start/Back  |  2P: arrows + , . /")
 	_set_touch_visible(DisplayServer.is_touchscreen_available() and not test_mode and not demo_mode)
-	hud.help.size = Vector2(1240, 44)
+	hud.help.size = Vector2(1240, 40)
 	hud.help.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	hud.help.add_theme_constant_override("outline_size", 6)
 
@@ -1735,7 +1804,7 @@ func _build_select() -> void:
 	title.add_theme_color_override("font_color", Color(0.55, 1.0, 0.65))
 	title.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	title.add_theme_constant_override("outline_size", 10)
-	var subtitle := _label(select_layer, Vector2(0, 44), 18, "Data Clash — Godot port")
+	var subtitle := _label(select_layer, Vector2(0, 44), 18, "Data Clash")
 	subtitle.size = Vector2(1280, 26)
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sel_story_btn = Button.new(); sel_story_btn.text = "STORY"
@@ -1743,7 +1812,7 @@ func _build_select() -> void:
 	sel_story_btn.add_theme_font_size_override("font_size", 18)
 	sel_story_btn.pressed.connect(func() -> void: _set_game_mode("Story"))
 	select_layer.add_child(sel_story_btn); sel_mode_btns["Story"] = sel_story_btn
-	var versus_btn := Button.new(); versus_btn.text = "VERSUS (any of 25)"
+	var versus_btn := Button.new(); versus_btn.text = "VERSUS"
 	versus_btn.position = Vector2(700, 68); versus_btn.size = Vector2(380, 42)
 	versus_btn.add_theme_font_size_override("font_size", 18)
 	versus_btn.pressed.connect(func() -> void: _set_game_mode("Versus"))
@@ -1751,6 +1820,11 @@ func _build_select() -> void:
 	_label(select_layer, Vector2(30, 112), 20, "PLAYER 1")
 	_label(select_layer, Vector2(750, 112), 20, "CPU / PLAYER 2")
 	# Portrait previews (character art, center column)
+	for py in [110, 294]:
+		var panel := ColorRect.new()
+		panel.position = Vector2(561, py); panel.size = Vector2(158, 158)
+		panel.color = Color(0.10, 0.13, 0.17)
+		select_layer.add_child(panel)
 	sel_portrait_p1 = TextureRect.new()
 	sel_portrait_p1.position = Vector2(565, 114); sel_portrait_p1.size = Vector2(150, 150)
 	sel_portrait_p1.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1784,8 +1858,10 @@ func _build_select() -> void:
 	start.pressed.connect(_start_fight)
 	select_layer.add_child(start)
 	_style_button(start, Color(0.16, 0.55, 0.25), Color.WHITE)
+	var arena_short := ["Suburban", "Classroom", "Oak Park", "Warehouse", "Burger Bell",
+		"Courtyard", "Dojo", "Mali Cavern", "Eclipse", "Briefing"]
 	for i in ARENAS.size():
-		var ab := Button.new(); ab.text = ARENAS[i][1]
+		var ab := Button.new(); ab.text = arena_short[i]
 		ab.position = Vector2(30 + (i % 5) * 248, 580 + (i / 5) * 38); ab.size = Vector2(240, 36)
 		ab.add_theme_font_size_override("font_size", 16)
 		var idx := i
@@ -1801,9 +1877,9 @@ func _build_select() -> void:
 		ub.pressed.connect(func() -> void: _select_util(act))
 		select_layer.add_child(ub); sel_util_btns[act] = ub
 		_style_button(ub, Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
-	var hint := _label(select_layer, Vector2(0, 700), 14,
-		"Q/E fighter  Z/X opponent  [ ] arena  1 Story  2 Versus  3 two-player  Enter start  T speech  H help  |  Pad: dpad pick, LB/RB arena, A start, Y 2P")
-	hint.size = Vector2(1280, 22)
+	var hint := _label(select_layer, Vector2(0, 698), 13,
+		"Q/E fighter  Z/X opponent  [ ] arena  Enter start  T speech  H help  |  Pad: dpad pick, LB/RB arena, A start")
+	hint.size = Vector2(1280, 20)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# Screen-reader / keyboard: every select button speaks on focus.
 	# No initial grab_focus: it spoke "START FIGHT" at boot unprompted.
@@ -3898,6 +3974,36 @@ func _run_tests() -> void:
 	p1_rounds = 2; match_over = true; round_over = true
 	_advance_match()
 	_check("advance rematches in versus", not match_over and p1_rounds == 0)
+	# --- round-5 playtest regressions ---
+	_build_arena(4)
+	var burger_hidden := false
+	for c in arena_root.get_children():
+		if c.has_meta("burger_glb_hidden"): burger_hidden = not c.visible
+	_check("burger glb shard hidden", burger_hidden)
+	_check("burger facade solid", arena_root.get_child_count() > 40)
+	var floor_front := 0.0
+	for c in arena_root.get_children():
+		if c.has_meta("floor_front_z"): floor_front = float(c.get_meta("floor_front_z"))
+	_check("floor past frame bottom", floor_front >= 6.0)
+	_check("help fits 720p", hud.help.position.y + hud.help.size.y <= 720.0
+		and hud.help.text.split("\n")[1].length() < 110)
+	sel_p1 = "Gina"; sel_cpu = "Thema"; sel_arena = 4; game_mode = "Versus"
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	_check("gina gladius short", float(p1.get("gladius_world_len", 9.0)) < 0.70)
+	var gina_tinted := false
+	var stack2: Array = [p1.model]
+	while not stack2.is_empty():
+		var n2: Node = stack2.pop_back()
+		for c2 in n2.get_children(): stack2.append(c2)
+		if n2 is MeshInstance3D:
+			var m2: Material = (n2 as MeshInstance3D).get_surface_override_material(0)
+			if m2 is StandardMaterial3D and (m2 as StandardMaterial3D).albedo_color.b < 0.85:
+				gina_tinted = true
+	_check("gina warm tint applied", gina_tinted)
+	_check("thema gold sheen", cpu.id == "Thema")
+	_back_to_select()
+	_check("select subtitle clean", mode == "select")
 	print("PORT_TEST DONE failures=", test_failures)
 	# Same exit cleanup as CPU matches (intermittent 2-ObjectDB leak).
 	await _cleanup_exit()

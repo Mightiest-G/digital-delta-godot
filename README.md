@@ -25,7 +25,7 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --headless --path . -- --test   (179 PASS / 0 FAIL, 2026-12-28 round 4)
+Test: godot --headless --path . -- --test   (187 PASS / 0 FAIL, 2026-12-28 round 5)
 Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
 6.93 s) play a windowed strike portion at capped speed (3.4x, seek past
 wind-up) inside snappy locks (light 0.45-0.68 s); repeated clips
@@ -52,6 +52,19 @@ Select screen has character-art portraits, bigger buttons, 2P/speech/help/touch 
 2P: arrows move, Up jump, ' dodge, Right-Shift run, , light . heavy / special M ult,
 0 throw, ; crouch, Down block. P1 run is Left-Shift. Gamepad select: dpad/stick
 pick, LB/RB arena, A/Start fight, Y 2P, X story/versus.
+
+Round 5 (2026-12-28 fifth playtest): web package cut by excluding duplicate
+external textures (GLBs embed their own) and disabling LOD/shadow-mesh
+generation — pck 184->118 MB raw (~166->115 MB gzipped), total first load
+~175->~125 MB; loading overlay shows percent/MB with stall/failure retry.
+Burger Bell GLB (black shard, sliced facade, cropped sign) replaced by a
+solid procedural facade with in-frame sign; arena floors run past the frame
+bottom with court lines; bottom help fits 1280x720. Gina gladius is now a
+true short sword (~0.6 m) with warm-brown tint; Thema gold sheen over brown
+face/hands; portraits share one light background (Erica sparkle removed,
+Simon tail removed, MaliceKing standing); select subtitle/arena labels
+simplified. MaliceKing throne sculpt mitigated (smaller, standing idle) —
+model regen still flagged for Gabriel, no credits spent.
 
 Known limits: Unity-cast fingers are fused paddles (no finger wrap on
 weapons); Gina ponytail/jiggle/face unanimated; root travel baked in
