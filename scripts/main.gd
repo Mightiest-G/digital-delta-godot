@@ -225,6 +225,9 @@ var intro_t := 0.0
 var touch_visible := false
 var touch_manual := false
 var joy_prev := {}
+var joy_edge := {}
+var key_edge := {}
+var input_polled_frame := -1
 var exiting := false
 var shift_left_held := false
 var shift_right_held := false
@@ -789,10 +792,11 @@ func _apply_arena_clip(mi: MeshInstance3D, tint := Color.WHITE) -> void:
 			sm.set_shader_parameter("metallic_v", std.metallic)
 		mi.set_surface_override_material(si, sm)
 
-func _dress_box(pos: Vector3, size: Vector3, c: Color, rot_y := 0.0) -> void:
+func _dress_box(pos: Vector3, size: Vector3, c: Color, rot_y := 0.0, tag := "") -> void:
 	var mi := MeshInstance3D.new(); var bm := BoxMesh.new()
 	bm.size = size; bm.material = _mat(c)
 	mi.mesh = bm; mi.position = pos; mi.rotation_degrees.y = rot_y
+	if tag != "": mi.set_meta(tag, true)
 	arena_root.add_child(mi)
 
 func _dress_cyl(pos: Vector3, r: float, h: float, c: Color) -> void:
@@ -909,11 +913,13 @@ func _arena_dressing(arena_id: String) -> void:
 				_dress_box(Vector3(-7.5 + i * 2.5, 0.014, 3.3), Vector3(0.10, 0.028, 1.7), Color(0.62, 0.62, 0.60))
 			_dress_box(Vector3(0, 0.05, 4.55), Vector3(19, 0.10, 0.35), Color(0.55, 0.55, 0.58))
 			_dress_box(Vector3(0, 0.105, 4.55), Vector3(19, 0.02, 0.10), Color(0.95, 0.80, 0.30))
-			for px in [-7.3, 7.3]:
-				# Round 7: x +-8.3/z 1.9 sat off-frame or clipped by the
-				# camera near plane and towered 0.86 m at the edges.
-				_dress_box(Vector3(px, 0.22, 2.7), Vector3(1.4, 0.44, 0.8), Color(0.62, 0.45, 0.34))
-				_dress_box(Vector3(px, 0.53, 2.7), Vector3(1.25, 0.20, 0.68), Color(0.25, 0.55, 0.28))
+			for px in [-8.75, 8.75]:
+				# Round 8: x +-7.3 sat INSIDE Burger bound_x=8.0 at z 2.7
+				# (camera side), occluding a fighter backed to the wall.
+				# Inner edge now 8.1 > bound: foreground framing only,
+				# never over the fight lane. Lower top (0.55 m) too.
+				_dress_box(Vector3(px, 0.20, 2.7), Vector3(1.3, 0.40, 0.8), Color(0.62, 0.45, 0.34), 0.0, "planter")
+				_dress_box(Vector3(px, 0.475, 2.7), Vector3(1.15, 0.15, 0.68), Color(0.25, 0.55, 0.28), 0.0, "planter")
 				_contact_shadow(Vector3(px, 0, 2.7), Vector3(1.9, 0, 1.3))
 		"DigitalWarehouse":
 			for i in 5:  # crate stacks
@@ -1104,14 +1110,18 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	# Radial-falloff quad: the round-6 hard-edged cylinder read as a
 	# solid dark disc glued to the fighter, not a shadow.
 	var blob := MeshInstance3D.new(); var bqm := QuadMesh.new()
-	bqm.size = Vector2(1.35, 1.35); bqm.orientation = PlaneMesh.FACE_Y
+	# Sized to the fighter (Simon/Mobius wider than Milky/Gina), alpha
+	# driven per-frame in _process so it shrinks AND fades with height.
+	var blob_d := 1.35 * clampf(_fighter_scale(id) / 1.8, 0.82, 1.30)
+	bqm.size = Vector2(blob_d, blob_d); bqm.orientation = PlaneMesh.FACE_Y
 	var bsh := Shader.new()
-	bsh.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, depth_draw_never;\nvoid fragment() { float d = distance(UV, vec2(0.5)) * 2.0; ALBEDO = vec3(0.01, 0.01, 0.03); ALPHA = 0.42 * smoothstep(1.0, 0.25, d); }"
+	bsh.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, depth_draw_never;\nuniform float alpha_v = 0.42;\nvoid fragment() { float d = distance(UV, vec2(0.5)) * 2.0; ALBEDO = vec3(0.01, 0.01, 0.03); ALPHA = alpha_v * smoothstep(1.0, 0.25, d); }"
 	var bmat := ShaderMaterial.new(); bmat.shader = bsh
 	bqm.material = bmat; blob.mesh = bqm
 	blob.position = Vector3(0, 0.02, 0); blob.set_meta("contact_shadow", true)
 	root.add_child(blob)
 	f["blob_shadow"] = blob
+	f["blob_mat"] = bmat
 	_apply_visual_tint(f)
 	if id == "Chronos": _filter_shards(f)
 	_add_accessory(f)
@@ -1127,10 +1137,33 @@ shader_type spatial;
 render_mode diffuse_lambert, specular_schlick_ggx, cull_disabled;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D emission_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D metallic_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D roughness_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler2D ao_tex : filter_linear_mipmap, repeat_enable;
 uniform float has_normal = 0.0;
+uniform float has_emission_tex = 0.0;
+uniform float has_metallic_tex = 0.0;
+uniform float has_roughness_tex = 0.0;
+uniform float has_ao_tex = 0.0;
 uniform vec4 albedo_col : source_color = vec4(1.0);
+uniform vec4 emission_col : source_color = vec4(0.0, 0.0, 0.0, 1.0);
+uniform float emission_energy = 0.0;
+uniform float emission_mul = 0.0;
 uniform float roughness_v = 0.85;
 uniform float metallic_v = 0.0;
+uniform float metallic_specular_v = 0.5;
+uniform vec4 metallic_chan = vec4(1.0, 0.0, 0.0, 0.0);
+uniform vec4 roughness_chan = vec4(1.0, 0.0, 0.0, 0.0);
+uniform vec4 ao_chan = vec4(1.0, 0.0, 0.0, 0.0);
+uniform float ao_light_affect_v = 0.0;
+uniform float normal_scale_v = 1.0;
+uniform vec3 uv1_scale_v = vec3(1.0);
+uniform vec3 uv1_offset_v = vec3(0.0);
+uniform vec3 uv2_scale_v = vec3(1.0);
+uniform vec3 uv2_offset_v = vec3(0.0);
+uniform float ao_uv2 = 0.0;
+uniform float emission_uv2 = 0.0;
 uniform float alpha_scissor_v = 0.0;
 uniform vec3 skin_base = vec3(0.46, 0.21, 0.085);
 uniform int skin_mode = 0;
@@ -1143,27 +1176,99 @@ void vertex() {
 }
 void fragment() {
 	if (!FRONT_FACING) NORMAL = -NORMAL;  // double-sided GLBs: back faces lit black otherwise (Gina gi)
-	vec4 tex = texture(albedo_tex, UV);
+	vec2 uv = UV * uv1_scale_v.xy + uv1_offset_v.xy;
+	vec2 uv2 = UV2 * uv2_scale_v.xy + uv2_offset_v.xy;
+	vec4 tex = texture(albedo_tex, uv);
 	vec3 col = tex.rgb * albedo_col.rgb;
+	float metallic = metallic_v;
+	if (has_metallic_tex > 0.5) metallic *= dot(texture(metallic_tex, uv), metallic_chan);
+	float roughness = roughness_v;
+	if (has_roughness_tex > 0.5) roughness *= dot(texture(roughness_tex, uv), roughness_chan);
 	float lum = dot(col, vec3(0.299, 0.587, 0.114));
 	bool gate = false;
 	if (skin_mode == 0) gate = lum > 0.40 && col.r > col.b + 0.08 && col.r >= col.g - 0.04;
-	else if (skin_mode == 1) gate = lum > 0.22 && col.r > col.b + 0.16 && col.g > col.b + 0.05;
-	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07;
-	if (skin_w > 0.45 && gate) {
-		col = mix(col, skin_base * clamp(lum / 0.78, 0.55, 1.18), 0.92);
+	// Thema: gold armor is r>>b; skin keeps b > 0.35*r. Metallic armor
+	// never recolours either (round 8: her arm armor went brown).
+	else if (skin_mode == 1) gate = lum > 0.22 && col.r > col.b + 0.16 && col.g > col.b + 0.05 && col.b > col.r * 0.35;
+	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;
+	if (gate && metallic < 0.35) {
+		// Smooth bone-weight blend, not a hard 0.45 step (seam line).
+		col = mix(col, skin_base * clamp(lum / 0.78, 0.55, 1.18), 0.92 * smoothstep(0.30, 0.70, skin_w));
 	}
 	ALBEDO = col;
 	ALPHA = tex.a * albedo_col.a;
 	if (alpha_scissor_v > 0.0 && ALPHA < alpha_scissor_v) discard;
 	if (has_normal > 0.5) {
-		NORMAL_MAP = texture(normal_tex, UV).rgb;
-		NORMAL_MAP_DEPTH = 1.0;
+		NORMAL_MAP = texture(normal_tex, uv).rgb;
+		NORMAL_MAP_DEPTH = normal_scale_v;
 	}
-	ROUGHNESS = roughness_v;
-	METALLIC = metallic_v;
+	ROUGHNESS = roughness;
+	METALLIC = metallic;
+	SPECULAR = metallic_specular_v;
+	if (has_ao_tex > 0.5) {
+		AO = dot(texture(ao_tex, ao_uv2 > 0.5 ? uv2 : uv), ao_chan);
+		AO_LIGHT_AFFECT = ao_light_affect_v;
+	}
+	if (emission_energy > 0.0) {
+		vec3 em = emission_col.rgb;
+		if (has_emission_tex > 0.5) {
+			vec3 et = texture(emission_tex, emission_uv2 > 0.5 ? uv2 : uv).rgb;
+			em = emission_mul > 0.5 ? em * et : em + et;
+		}
+		EMISSION = em * emission_energy;
+	}
 }
 """
+func _chan_mask(ch: int) -> Vector4:
+	match ch:
+		1: return Vector4(0, 1, 0, 0)
+		2: return Vector4(0, 0, 1, 0)
+		3: return Vector4(0, 0, 0, 1)
+		_: return Vector4(1, 0, 0, 0)
+
+func _skin_material(std: StandardMaterial3D, mode: int) -> ShaderMaterial:
+	var sh := Shader.new(); sh.code = SKIN_SHADER
+	var sm := ShaderMaterial.new(); sm.shader = sh
+	sm.set_shader_parameter("albedo_tex", std.albedo_texture)
+	sm.set_shader_parameter("albedo_col", std.albedo_color)
+	sm.set_shader_parameter("roughness_v", std.roughness)
+	sm.set_shader_parameter("metallic_v", std.metallic)
+	sm.set_shader_parameter("metallic_specular_v", std.metallic_specular)
+	sm.set_shader_parameter("uv1_scale_v", std.uv1_scale)
+	sm.set_shader_parameter("uv1_offset_v", std.uv1_offset)
+	sm.set_shader_parameter("uv2_scale_v", std.uv2_scale)
+	sm.set_shader_parameter("uv2_offset_v", std.uv2_offset)
+	if std.normal_enabled and std.normal_texture:
+		sm.set_shader_parameter("normal_tex", std.normal_texture)
+		sm.set_shader_parameter("has_normal", 1.0)
+		sm.set_shader_parameter("normal_scale_v", std.normal_scale)
+	if std.emission_enabled:
+		sm.set_shader_parameter("emission_col", std.emission)
+		sm.set_shader_parameter("emission_energy", std.emission_energy_multiplier)
+		sm.set_shader_parameter("emission_mul", 1.0 if std.emission_operator == BaseMaterial3D.EMISSION_OP_MULTIPLY else 0.0)
+		if std.emission_texture:
+			sm.set_shader_parameter("emission_tex", std.emission_texture)
+			sm.set_shader_parameter("has_emission_tex", 1.0)
+			sm.set_shader_parameter("emission_uv2", 1.0 if std.emission_on_uv2 else 0.0)
+	if std.metallic_texture:
+		sm.set_shader_parameter("metallic_tex", std.metallic_texture)
+		sm.set_shader_parameter("has_metallic_tex", 1.0)
+		sm.set_shader_parameter("metallic_chan", _chan_mask(std.metallic_texture_channel))
+	if std.roughness_texture:
+		sm.set_shader_parameter("roughness_tex", std.roughness_texture)
+		sm.set_shader_parameter("has_roughness_tex", 1.0)
+		sm.set_shader_parameter("roughness_chan", _chan_mask(std.roughness_texture_channel))
+	if std.ao_enabled and std.ao_texture:
+		sm.set_shader_parameter("ao_tex", std.ao_texture)
+		sm.set_shader_parameter("has_ao_tex", 1.0)
+		sm.set_shader_parameter("ao_chan", _chan_mask(std.ao_texture_channel))
+		sm.set_shader_parameter("ao_light_affect_v", std.ao_light_affect)
+		sm.set_shader_parameter("ao_uv2", 1.0 if std.ao_on_uv2 else 0.0)
+	if std.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+		sm.set_shader_parameter("alpha_scissor_v", std.alpha_scissor_threshold)
+	sm.set_shader_parameter("skin_mode", mode)
+	return sm
+
 func _apply_skin_shader(f: Dictionary) -> void:
 	var want: Array = []
 	var mode := 0
@@ -1183,47 +1288,59 @@ func _apply_skin_shader(f: Dictionary) -> void:
 		for c in n.get_children(): stack.append(c)
 		if not (n is MeshInstance3D): continue
 		var mi := n as MeshInstance3D
-		if not mi.mesh or not mi.skin: continue
-		# Skin bind index -> is-skin-bone / is-head, by bind bone name.
+		if not mi.mesh or mi.mesh.get_surface_count() == 0: continue
 		var bind_skin: Array = []
 		var bind_head: Array = []
-		for bi in mi.skin.get_bind_count():
-			var bn := mi.skin.get_bind_name(bi)
-			var is_skin := false
-			if not ("Ponytail" in bn or "Toe" in bn or "Shoulder" in bn):
-				for w in want:
-					if bn.ends_with(w) or (w == "Hand" and "Hand" in bn):
-						is_skin = true
-						break
-			bind_skin.append(is_skin)
-			bind_head.append(bn.ends_with("Head"))
+		if mi.skin:
+			for bi in mi.skin.get_bind_count():
+				var bn := mi.skin.get_bind_name(bi)
+				var is_skin := false
+				if not ("Ponytail" in bn or "Toe" in bn or "Shoulder" in bn):
+					for w in want:
+						if bn.ends_with(w) or (w == "Hand" and "Hand" in bn):
+							is_skin = true
+							break
+				bind_skin.append(is_skin)
+				bind_head.append(bn.ends_with("Head"))
 		var out_mesh := ArrayMesh.new()
 		var changed := false
 		for si in mi.mesh.get_surface_count():
 			var arrays := mi.mesh.surface_get_arrays(si)
 			var m: Material = mi.get_surface_override_material(si)
 			if m == null: m = mi.mesh.surface_get_material(si)
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var bones_arr: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
-			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
-			var gets_shader: bool = m is StandardMaterial3D and (m as StandardMaterial3D).albedo_texture \
-					and not ("Blade" in (m as StandardMaterial3D).resource_name)
-			if gets_shader and bones_arr.size() == verts.size() * 4 and weights.size() == verts.size() * 4:
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] if arrays[Mesh.ARRAY_VERTEX] else PackedVector3Array()
+			var bones_arr: PackedInt32Array = arrays[Mesh.ARRAY_BONES] if arrays[Mesh.ARRAY_BONES] else PackedInt32Array()
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS] if arrays[Mesh.ARRAY_WEIGHTS] else PackedFloat32Array()
+			var std := m as StandardMaterial3D
+			var has_bones := mi.skin != null and verts.size() > 0 \
+					and bones_arr.size() == verts.size() * 4 and weights.size() == verts.size() * 4
+			# Boneless skin part (separate head/body mesh, no Skin): only
+			# when the mesh/material name says skin/face/head/body. Any
+			# other boneless or bone-array-less surface keeps its original
+			# material -- applying the shader there read COLOR.a=1 and
+			# recoloured whole white surfaces brown (round 8).
+			var boneless_skin := false
+			if not has_bones and std and std.albedo_texture:
+				var nm := (mi.name + " " + std.resource_name).to_lower()
+				boneless_skin = "skin" in nm or "face" in nm or "head" in nm or "body" in nm
+			var gets_shader: bool = std != null and std.albedo_texture != null \
+					and not ("Blade" in std.resource_name) and (has_bones or boneless_skin)
+			if gets_shader:
 				var colors := PackedColorArray()
 				colors.resize(verts.size())
 				for vi in verts.size():
-					var sw := 0.0
-					var hw := 0.0
-					for k in 4:
-						var bi: int = bones_arr[vi * 4 + k]
-						if bi >= 0 and bi < bind_skin.size():
-							if bind_skin[bi]: sw += weights[vi * 4 + k]
-							if bind_head[bi]: hw += weights[vi * 4 + k]
+					var sw := 1.0 if boneless_skin else 0.0
+					var hw := 1.0 if boneless_skin else 0.0
+					if has_bones:
+						sw = 0.0; hw = 0.0
+						for k in 4:
+							var bi: int = bones_arr[vi * 4 + k]
+							if bi >= 0 and bi < bind_skin.size():
+								if bind_skin[bi]: sw += weights[vi * 4 + k]
+								if bind_head[bi]: hw += weights[vi * 4 + k]
 					# Face only on head bone: fringe/hair above brow or
-					# behind face plane keeps its color (Gina stays blonde).
-					# Above brow, behind face plane, or side hair (|x| wide
-					# near brow height) keeps its colour: Erica/Thema hair
-					# was skin-recoloured at the sides (round 7).
+					# behind face plane keeps its colour (Gina blonde,
+					# Erica/Thema side hair, round 7).
 					if hw > 0.45 and (verts[vi].y > face_y or verts[vi].z < 0.02 \
 							or (absf(verts[vi].x) > 0.115 and verts[vi].y > face_y - 0.28)):
 						sw = 0.0
@@ -1232,20 +1349,7 @@ func _apply_skin_shader(f: Dictionary) -> void:
 				changed = true
 			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			if gets_shader:
-				var std := m as StandardMaterial3D
-				var sh := Shader.new(); sh.code = SKIN_SHADER
-				var sm := ShaderMaterial.new(); sm.shader = sh
-				sm.set_shader_parameter("albedo_tex", std.albedo_texture)
-				sm.set_shader_parameter("albedo_col", std.albedo_color)
-				sm.set_shader_parameter("roughness_v", std.roughness)
-				sm.set_shader_parameter("metallic_v", std.metallic)
-				if std.normal_enabled and std.normal_texture:
-					sm.set_shader_parameter("normal_tex", std.normal_texture)
-					sm.set_shader_parameter("has_normal", 1.0)
-				if std.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
-					sm.set_shader_parameter("alpha_scissor_v", std.alpha_scissor_threshold)
-				sm.set_shader_parameter("skin_mode", mode)
-				out_mesh.surface_set_material(si, sm)
+				out_mesh.surface_set_material(si, _skin_material(std, mode))
 			elif m:
 				out_mesh.surface_set_material(si, m)
 		if changed:
@@ -1285,6 +1389,7 @@ func _apply_visual_tint(f: Dictionary) -> void:
 		for c in n.get_children(): stack.append(c)
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
+			if not mi.mesh: continue
 			for si in mi.mesh.get_surface_count():
 				var m: Material = mi.get_surface_override_material(si)
 				if m == null: m = mi.mesh.surface_get_material(si)
@@ -1613,9 +1718,12 @@ func _process(delta: float) -> void:
 			f.anim.seek(f.anim.get_animation("Block").length * 0.30, true)
 		if is_instance_valid(f.get("blob_shadow")):
 			var blob: MeshInstance3D = f.blob_shadow
-			blob.position.y = -f.root.position.y + 0.02
-			var bs := clampf(1.0 - f.root.position.y * 0.16, 0.45, 1.0)
+			var hgt: float = maxf(f.root.position.y, 0.0)
+			blob.position.y = -hgt + 0.02  # stays on the floor (y=0.02 world)
+			var bs := clampf(1.0 - hgt * 0.30, 0.35, 1.0)
 			blob.scale = Vector3(bs, 1.0, bs)
+			if f.get("blob_mat") is ShaderMaterial:
+				(f.blob_mat as ShaderMaterial).set_shader_parameter("alpha_v", 0.42 * clampf(1.0 - hgt * 0.48, 0.22, 1.0))
 		var target: float = float(f.get("ground_target", 0.0))
 		var cur: float = float(f.get("ground_cur", target))
 		if not is_equal_approx(cur, target):
@@ -2820,49 +2928,86 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and not event.echo:
 			queued_keys[event.physical_keycode] = true
 			if not touch_manual: _set_touch_visible(false)
+const POLL_KEYS := [KEY_0, KEY_1, KEY_2, KEY_3, KEY_A, KEY_B, KEY_C, KEY_D, KEY_E,
+	KEY_F, KEY_H, KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_P, KEY_Q, KEY_R, KEY_S,
+	KEY_T, KEY_U, KEY_V, KEY_X, KEY_Z, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_LEFT,
+	KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_SEMICOLON,
+	KEY_APOSTROPHE, KEY_BRACKETLEFT, KEY_BRACKETRIGHT, KEY_F9]
+func _poll_input_edges() -> void:
+	# Snapshot every edge ONCE per physics frame (round 8). The old
+	# per-call edge state refired held buttons: in an elif chain the
+	# later buttons were never polled that frame, so prev stayed false
+	# and a held Y/B/A fired as a fresh press next frame (gamepad and
+	# keyboard alike). _pressed/_joy_pressed now read the snapshot.
+	var frame := Engine.get_physics_frames()
+	if input_polled_frame == frame: return
+	input_polled_frame = frame
+	key_edge.clear(); joy_edge.clear()
+	for key in POLL_KEYS:
+		var now := Input.is_physical_key_pressed(key)
+		key_edge[key] = bool(queued_keys.get(key, false)) or (now and not bool(prev_keys.get(key, false)))
+		prev_keys[key] = now
+	queued_keys.clear()
+	for device in [0, 1]:
+		for btn in range(24):
+			var jnow := Input.is_joy_button_pressed(device, btn as JoyButton)
+			var jkey: int = int(device) * 100 + int(btn)
+			joy_edge[jkey] = jnow and not bool(joy_prev.get(jkey, false))
+			joy_prev[jkey] = jnow
+		var ult_now := Input.get_joy_axis(device, JOY_AXIS_TRIGGER_LEFT) > 0.5
+		joy_ult_edge[device] = ult_now and not bool(joy_ult_was.get(device, false))
+		joy_ult_was[device] = ult_now
 func _pressed(key: Key) -> bool:  # edge trigger, no hold-repeat
-	if queued_keys.get(key, false):
-		queued_keys[key] = false
-		prev_keys[key] = true
-		return true
-	var now := Input.is_physical_key_pressed(key)
-	var was: bool = prev_keys.get(key, false)
-	prev_keys[key] = now
-	return now and not was
+	_poll_input_edges()
+	return bool(key_edge.get(key, false))
 func _joy_pressed(btn: JoyButton, device := 0) -> bool:  # edge trigger, no hold auto-repeat
-	var key := device * 100 + int(btn)
-	var now := Input.is_joy_button_pressed(device, btn)
-	var was: bool = joy_prev.get(key, false)
-	joy_prev[key] = now
-	return now and not was
+	_poll_input_edges()
+	return bool(joy_edge.get(device * 100 + int(btn), false))
 var joy_ult_was := {}
+var joy_ult_edge := {}
 func _joy_ult_pressed(device := 0) -> bool:  # left trigger = ult
-	var now := Input.get_joy_axis(device, JOY_AXIS_TRIGGER_LEFT) > 0.5
-	var was: bool = joy_ult_was.get(device, false)
-	joy_ult_was[device] = now
-	return now and not was
+	_poll_input_edges()
+	return bool(joy_ult_edge.get(device, false))
 func _flush_input() -> void:
 	# Drop queued/held edge state so keys pressed on one screen (banner,
 	# select, pause) cannot leak into the next screen/round.
-	queued_keys.clear()
-	joy_prev.clear(); joy_ult_was = {0: Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.5, 1: Input.get_joy_axis(1, JOY_AXIS_TRIGGER_LEFT) > 0.5}
+	queued_keys.clear(); key_edge.clear(); joy_edge.clear(); joy_ult_edge.clear()
+	for key in POLL_KEYS:
+		prev_keys[key] = Input.is_physical_key_pressed(key)
+	for device in [0, 1]:
+		for btn in range(24):
+			joy_prev[int(device) * 100 + int(btn)] = Input.is_joy_button_pressed(device, btn as JoyButton)
+		joy_ult_was[device] = Input.get_joy_axis(device, JOY_AXIS_TRIGGER_LEFT) > 0.5
 	buffered_action = ""; buffered_until = 0.0
-	for k in [KEY_A, KEY_D, KEY_J, KEY_K, KEY_B, KEY_C, KEY_L, KEY_U, KEY_P,
-			KEY_R, KEY_ESCAPE, KEY_ENTER, KEY_SPACE, KEY_LEFT, KEY_RIGHT,
-			KEY_UP, KEY_DOWN, KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_M,
-			KEY_S, KEY_F, KEY_N, KEY_SEMICOLON, KEY_0]:
-		prev_keys[k] = Input.is_physical_key_pressed(k)
+	buffered_action2 = ""; buffered_until2 = 0.0
 var buffered_action := ""
 var buffered_until := 0.0
+var buffered_action2 := ""
+var buffered_until2 := 0.0
 func _buffer(act: String) -> void:
 	buffered_action = act
 	# 0.30 s flat expired before 0.45-0.68 s locks ended, eating the
 	# tap. The buffer now lives until the swing ends + 0.18 s grace.
 	var lock_left: float = float(p1.get("lock", 0.0)) if not p1.is_empty() else 0.0
 	buffered_until = Time.get_ticks_msec() / 1000.0 + maxf(0.30, lock_left + 0.18)
+func _p2_action(act: String) -> void:
+	match act:
+		"light": _attack(cpu, p1, false)
+		"heavy": _attack(cpu, p1, true)
+		"special": _delta_wave(cpu, p1)
+		"ult": _ult(cpu, p1)
+		"throw": _throw(cpu, p1)
+		"dodge": _dodge(cpu)
+		"jump":
+			if cpu.root.position.y <= 0.05:
+				cpu.state = "Jump"; cpu.lock = 0.25; cpu.vy = 7.4
+				_play(cpu, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
+
 func _update_p2(delta: float) -> void:
 	# 2P: arrows move, , . / light/heavy/special, M ult, 0 throw, Down block,
-	# Right-Shift run; second gamepad (device 1) mirrors P1's pad mapping.
+	# ; crouch, ' dodge, Up jump, Right-Shift or pad RT run; second gamepad
+	# (device 1) mirrors P1's pad mapping. Taps during a swing buffer like
+	# P1's (round 8: P2 taps in lock were simply eaten).
 	if round_over: return
 	cpu.facing = signf(p1.root.position.x - cpu.root.position.x) if p1.root.position.x != cpu.root.position.x else cpu.facing
 	cpu.root.rotation.y = _face_yaw(cpu)
@@ -2873,33 +3018,42 @@ func _update_p2(delta: float) -> void:
 	if mv == 0.0 and absf(pad_x) > 0.35: mv = signf(pad_x)
 	if Input.is_joy_button_pressed(1, JOY_BUTTON_DPAD_LEFT): mv = -1
 	if Input.is_joy_button_pressed(1, JOY_BUTTON_DPAD_RIGHT): mv = 1
-	if cpu.lock <= 0.0:
-		if _pressed(KEY_COMMA) or _joy_pressed(JOY_BUTTON_X, 1): _attack(cpu, p1, false)
-		elif _pressed(KEY_PERIOD) or _joy_pressed(JOY_BUTTON_Y, 1): _attack(cpu, p1, true)
-		elif _pressed(KEY_SLASH) or _joy_pressed(JOY_BUTTON_RIGHT_SHOULDER, 1): _delta_wave(cpu, p1)
-		elif _pressed(KEY_M) or _joy_ult_pressed(1): _ult(cpu, p1)
-		elif _pressed(KEY_0) or _joy_pressed(JOY_BUTTON_RIGHT_STICK, 1): _throw(cpu, p1)  # was N = P1 mute
-		elif _joy_pressed(JOY_BUTTON_B, 1): _dodge(cpu)
-		elif (_pressed(KEY_UP) or _joy_pressed(JOY_BUTTON_A, 1)) and cpu.root.position.y <= 0.05:
-			cpu.state = "Jump"; cpu.lock = 0.25; cpu.vy = 7.4
-			_play(cpu, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
-		elif _pressed(KEY_APOSTROPHE):
-			_dodge(cpu)
-		elif Input.is_physical_key_pressed(KEY_SEMICOLON) or Input.is_joy_button_pressed(1, JOY_BUTTON_DPAD_DOWN):
-			if cpu.state != "Crouch": _play(cpu, "block", 0.07, 0.45, true)
-			cpu.state = "Crouch"; _set_crouch(cpu, true)
-		elif Input.is_physical_key_pressed(KEY_DOWN) or Input.is_joy_button_pressed(1, JOY_BUTTON_LEFT_SHOULDER):
-			if cpu.state != "BlockHold": _play(cpu, "block", 0.07, 0.45, true)
-			cpu.state = "BlockHold"
-		elif mv != 0.0:
-			var run2 := shift_right_held
-			var spd2 := (RUN_SPEED if run2 else WALK_SPEED) * float(cpu.get("speed_mul", 1.0))
-			cpu.state = "Run" if run2 else "Walk"
-			cpu.root.position.x = clampf(cpu.root.position.x + mv * spd2 * delta, -bound_x, bound_x)
-			_play(cpu, "run" if run2 else "walk", 0.12, 0.0, false, spd2)
-		else:
-			if cpu.state == "Crouch": _set_crouch(cpu, false)
-			cpu.state = "Idle"; _play(cpu, "idle")
+	var tap := ""
+	if _pressed(KEY_COMMA) or _joy_pressed(JOY_BUTTON_X, 1): tap = "light"
+	elif _pressed(KEY_PERIOD) or _joy_pressed(JOY_BUTTON_Y, 1): tap = "heavy"
+	elif _pressed(KEY_SLASH) or _joy_pressed(JOY_BUTTON_RIGHT_SHOULDER, 1): tap = "special"
+	elif _pressed(KEY_M) or _joy_ult_pressed(1): tap = "ult"
+	elif _pressed(KEY_0) or _joy_pressed(JOY_BUTTON_RIGHT_STICK, 1): tap = "throw"
+	elif _pressed(KEY_APOSTROPHE) or _joy_pressed(JOY_BUTTON_B, 1): tap = "dodge"
+	elif _pressed(KEY_UP) or _joy_pressed(JOY_BUTTON_A, 1): tap = "jump"
+	if cpu.lock > 0.0:
+		if tap != "":
+			buffered_action2 = tap
+			buffered_until2 = Time.get_ticks_msec() / 1000.0 + maxf(0.30, cpu.lock + 0.18)
+		return
+	if tap == "" and buffered_action2 != "" and Time.get_ticks_msec() / 1000.0 <= buffered_until2:
+		tap = buffered_action2
+	buffered_action2 = ""
+	if tap != "":
+		_p2_action(tap)
+	elif cpu.root.position.y > 0.05:
+		# Airborne: drift only -- no air block/crouch/ground move state.
+		cpu.root.position.x = clampf(cpu.root.position.x + mv * WALK_SPEED * delta, -bound_x, bound_x)
+	elif Input.is_physical_key_pressed(KEY_SEMICOLON) or Input.is_joy_button_pressed(1, JOY_BUTTON_DPAD_DOWN):
+		if cpu.state != "Crouch": _play(cpu, "block", 0.07, 0.45, true)
+		cpu.state = "Crouch"; _set_crouch(cpu, true)
+	elif Input.is_physical_key_pressed(KEY_DOWN) or Input.is_joy_button_pressed(1, JOY_BUTTON_LEFT_SHOULDER):
+		if cpu.state != "BlockHold": _play(cpu, "block", 0.07, 0.45, true)
+		cpu.state = "BlockHold"
+	elif mv != 0.0:
+		var run2 := shift_right_held or Input.get_joy_axis(1, JOY_AXIS_TRIGGER_RIGHT) > 0.5
+		var spd2 := (RUN_SPEED if run2 else WALK_SPEED) * float(cpu.get("speed_mul", 1.0))
+		cpu.state = "Run" if run2 else "Walk"
+		cpu.root.position.x = clampf(cpu.root.position.x + mv * spd2 * delta, -bound_x, bound_x)
+		_play(cpu, "run" if run2 else "walk", 0.12, 0.0, false, spd2)
+	else:
+		if cpu.state == "Crouch": _set_crouch(cpu, false)
+		cpu.state = "Idle"; _play(cpu, "idle")
 
 # ---------- AI (Unity FightMatch.Think port + pattern brain) ----------
 # One brain for both sides: shipped CPU uses cpu_brain, --cpu-vs-cpu gives
@@ -3160,6 +3314,7 @@ func _update_ai(delta: float, me: Dictionary, foe: Dictionary, brain: Dictionary
 # ---------- main loop ----------
 func _physics_process(delta: float) -> void:
 	if exiting: return
+	_poll_input_edges()
 	if mode == "fight" and (p1.is_empty() or cpu.is_empty() \
 			or not is_instance_valid(p1.get("root")) or not is_instance_valid(cpu.get("root"))):
 		return
@@ -3187,30 +3342,40 @@ func _physics_process(delta: float) -> void:
 			var jy_edge := 0
 			if absf(jy) > 0.6 and absf(float(joy_axis_prev.get("y", 0.0))) <= 0.6: jy_edge = int(signf(jy))
 			joy_axis_prev["x"] = jx; joy_axis_prev["y"] = jy
+			# Pad 1 picks P1 (left/right) + opponent (up/down); pad 2
+			# left/right picks its own fighter. Either pad: LB/RB arena,
+			# Y 2P, X mode, A/Start fight -- booleans dedupe a both-pads
+			# press so 2P/mode never toggle twice and cancel out.
+			var j2x := Input.get_joy_axis(1, JOY_AXIS_LEFT_X)
+			var j2_edge := 0
+			if absf(j2x) > 0.6 and absf(float(joy_axis_prev.get("x2", 0.0))) <= 0.6: j2_edge = int(signf(j2x))
+			joy_axis_prev["x2"] = j2x
 			if _joy_pressed(JOY_BUTTON_DPAD_LEFT) or jx_edge < 0: _cycle_pick(true, -1)
 			elif _joy_pressed(JOY_BUTTON_DPAD_RIGHT) or jx_edge > 0: _cycle_pick(true, 1)
+			elif _joy_pressed(JOY_BUTTON_DPAD_LEFT, 1) or j2_edge < 0: _cycle_pick(false, -1)
+			elif _joy_pressed(JOY_BUTTON_DPAD_RIGHT, 1) or j2_edge > 0: _cycle_pick(false, 1)
 			elif _joy_pressed(JOY_BUTTON_DPAD_UP) or jy_edge < 0: _cycle_pick(false, -1)
 			elif _joy_pressed(JOY_BUTTON_DPAD_DOWN) or jy_edge > 0: _cycle_pick(false, 1)
-			elif _joy_pressed(JOY_BUTTON_LEFT_SHOULDER):
+			elif _joy_pressed(JOY_BUTTON_LEFT_SHOULDER) or _joy_pressed(JOY_BUTTON_LEFT_SHOULDER, 1):
 				sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
-			elif _joy_pressed(JOY_BUTTON_RIGHT_SHOULDER):
+			elif _joy_pressed(JOY_BUTTON_RIGHT_SHOULDER) or _joy_pressed(JOY_BUTTON_RIGHT_SHOULDER, 1):
 				sel_arena = (sel_arena + 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
-			elif _joy_pressed(JOY_BUTTON_Y):
+			elif _joy_pressed(JOY_BUTTON_Y) or _joy_pressed(JOY_BUTTON_Y, 1):
 				two_player = not two_player; _sfx_named("ui_2p", -9.0); _refresh_select(); _speak("Two player on." if two_player else "Two player off, versus CPU.")
-			elif _joy_pressed(JOY_BUTTON_X):
+			elif _joy_pressed(JOY_BUTTON_X) or _joy_pressed(JOY_BUTTON_X, 1):
 				_set_game_mode("Versus" if game_mode == "Story" else "Story")
 			elif _joy_pressed(JOY_BUTTON_LEFT_STICK): _toggle_mute()
-			elif _joy_pressed(JOY_BUTTON_A) or _joy_pressed(JOY_BUTTON_START): _start_fight()
+			elif _joy_pressed(JOY_BUTTON_A) or _joy_pressed(JOY_BUTTON_START) or _joy_pressed(JOY_BUTTON_A, 1) or _joy_pressed(JOY_BUTTON_START, 1): _start_fight()
 		return
 	if paused_game:
 		# Frozen: timer, locks, cooldowns, AI, waves, anims (tree paused).
 		# Meta keys + pad + touch: resume / restart / back / speech / mute.
 		if not test_mode and not demo_mode:
-			if _pressed(KEY_P) or _joy_pressed(JOY_BUTTON_START) or _joy_pressed(JOY_BUTTON_A):
+			if _pressed(KEY_P) or _joy_pressed(JOY_BUTTON_START) or _joy_pressed(JOY_BUTTON_A) or _joy_pressed(JOY_BUTTON_START, 1) or _joy_pressed(JOY_BUTTON_A, 1):
 				_toggle_pause()
-			elif _joy_pressed(JOY_BUTTON_X):
+			elif _joy_pressed(JOY_BUTTON_X) or _joy_pressed(JOY_BUTTON_X, 1):
 				_restart_match()
-			elif _pressed(KEY_ESCAPE) or _joy_pressed(JOY_BUTTON_B) or _joy_pressed(JOY_BUTTON_BACK):
+			elif _pressed(KEY_ESCAPE) or _joy_pressed(JOY_BUTTON_B) or _joy_pressed(JOY_BUTTON_BACK) or _joy_pressed(JOY_BUTTON_B, 1) or _joy_pressed(JOY_BUTTON_BACK, 1):
 				_back_to_select()
 			elif _pressed(KEY_T) or _joy_pressed(JOY_BUTTON_Y): _toggle_speech()
 			elif _pressed(KEY_N) or _joy_pressed(JOY_BUTTON_LEFT_SHOULDER): _toggle_mute()
@@ -3218,9 +3383,9 @@ func _physics_process(delta: float) -> void:
 		return
 	if intro_t > 0.0 and not round_over:
 		if not test_mode and not demo_mode:
-			if _pressed(KEY_P) or _joy_pressed(JOY_BUTTON_START):
+			if _pressed(KEY_P) or _joy_pressed(JOY_BUTTON_START) or _joy_pressed(JOY_BUTTON_START, 1):
 				_toggle_pause(); return
-			if _pressed(KEY_ESCAPE) or _joy_pressed(JOY_BUTTON_BACK):
+			if _pressed(KEY_ESCAPE) or _joy_pressed(JOY_BUTTON_BACK) or _joy_pressed(JOY_BUTTON_BACK, 1):
 				_back_to_select(); return
 		intro_t -= delta
 		if intro_t <= 0.0:
@@ -3270,17 +3435,17 @@ func _physics_process(delta: float) -> void:
 		# Pad: Start pause, Back select, dpad-up speech, L-stick mute;
 		# at match end A advance, X rematch, B select.
 		if match_over:
-			if _pressed(KEY_ENTER) or _joy_pressed(JOY_BUTTON_A) or _joy_pressed(JOY_BUTTON_START):
+			if _pressed(KEY_ENTER) or _joy_pressed(JOY_BUTTON_A) or _joy_pressed(JOY_BUTTON_START) or _joy_pressed(JOY_BUTTON_A, 1) or _joy_pressed(JOY_BUTTON_START, 1):
 				_advance_match(); return
-			if _joy_pressed(JOY_BUTTON_X):
+			if _joy_pressed(JOY_BUTTON_X) or _joy_pressed(JOY_BUTTON_X, 1):
 				_restart_match(); return
-			if _joy_pressed(JOY_BUTTON_B):
+			if _joy_pressed(JOY_BUTTON_B) or _joy_pressed(JOY_BUTTON_B, 1):
 				_back_to_select(); return
 		if _pressed(KEY_R):
 			_restart_match(); return
-		if _pressed(KEY_ESCAPE) or _joy_pressed(JOY_BUTTON_BACK):
+		if _pressed(KEY_ESCAPE) or _joy_pressed(JOY_BUTTON_BACK) or _joy_pressed(JOY_BUTTON_BACK, 1):
 			_back_to_select(); return
-		if _pressed(KEY_P) or (not match_over and _joy_pressed(JOY_BUTTON_START)):
+		if _pressed(KEY_P) or (not match_over and (_joy_pressed(JOY_BUTTON_START) or _joy_pressed(JOY_BUTTON_START, 1))):
 			_toggle_pause(); return
 		if _pressed(KEY_N) or _joy_pressed(JOY_BUTTON_LEFT_STICK):
 			_toggle_mute()
@@ -3360,7 +3525,7 @@ func _physics_process(delta: float) -> void:
 		p1.root.velocity.y = 7.4
 		p1.state = "Jump"; p1.lock = 0.25; _play(p1, "jump", 0.07, 0.68, true); _sfx_named("jump", -11.0)
 	if cpu_vs_cpu: move = 0.0
-	var running: bool = shift_left_held or bool(touch_held.get("run", false))
+	var running: bool = shift_left_held or bool(touch_held.get("run", false)) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.5
 	# Facing tracks the foe, not movement (walking away used to turn
 	# your back and whiff attacks away from the opponent).
 	if not cpu.is_empty() and is_instance_valid(cpu.root) and p1.state != "Attack" \
@@ -4274,6 +4439,61 @@ func _run_tests() -> void:
 	_check("blob shadow radial shader", p1.get("blob_shadow") != null and (p1.blob_shadow as MeshInstance3D).mesh is QuadMesh)
 	_check("skin shader metallic/normal/alpha uniforms", SKIN_SHADER.contains("metallic_v") and SKIN_SHADER.contains("NORMAL_MAP") and SKIN_SHADER.contains("ALPHA"))
 	_check("p2 gamepad device 1 wired", _joy_pressed(JOY_BUTTON_X, 1) == false)  # no pad in test: edge state only, no crash
+	# --- round-8 regressions ---
+	_build_arena(4)
+	var planter_occludes := false
+	var planter_count := 0
+	for c in arena_root.get_children():
+		if c is MeshInstance3D and c.has_meta("planter"):
+			planter_count += 1
+			var pm := (c as MeshInstance3D).mesh as BoxMesh
+			# Camera-side (z>0) prop whose x-span enters the fight lane
+			# and whose top is above ankle height hides a backed-up fighter.
+			if c.position.z > 0.0 and absf(c.position.x) - pm.size.x * 0.5 < bound_x \
+					and c.position.y + pm.size.y * 0.5 > 0.30:
+				planter_occludes = true
+	_check("planters present, none occlude fight lane", planter_count >= 4 and not planter_occludes)
+	_check("skin shader full PBR", SKIN_SHADER.contains("EMISSION") and SKIN_SHADER.contains("metallic_tex")
+		and SKIN_SHADER.contains("roughness_tex") and SKIN_SHADER.contains("AO =")
+		and SKIN_SHADER.contains("uv1_scale_v") and SKIN_SHADER.contains("smoothstep(0.30, 0.70, skin_w)"))
+	_check("thema gold armor gate", SKIN_SHADER.contains("col.b > col.r * 0.35") and SKIN_SHADER.contains("metallic < 0.35"))
+	# Boneless / no-bone-array surface keeps original material (no white
+	# recolor); no-surface mesh is skipped without crashing.
+	var probe := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	var qmat := StandardMaterial3D.new()
+	qmat.albedo_texture = PlaceholderTexture2D.new()
+	quad.material = qmat
+	probe.mesh = quad
+	var empty_mi := MeshInstance3D.new()
+	empty_mi.mesh = ArrayMesh.new()
+	var probe_root := Node3D.new()
+	probe_root.add_child(probe); probe_root.add_child(empty_mi)
+	add_child(probe_root)
+	_apply_skin_shader({"id": "Erica", "model": probe_root})
+	_check("boneless white surface not recoloured", probe.mesh.surface_get_material(0) == qmat)
+	probe_root.free()
+	# Blob shadow shrinks + fades with jump height, floor-locked.
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4; game_mode = "Versus"
+	_start_fight()
+	await get_tree().create_timer(0.2).timeout
+	p1.root.position.y = 0.0; _process(0.016)
+	var blob_ground_scale: float = (p1.blob_shadow as MeshInstance3D).scale.x
+	var blob_ground_alpha: float = (p1.blob_mat as ShaderMaterial).get_shader_parameter("alpha_v")
+	p1.root.position.y = 1.4; _process(0.016)
+	var blob_air: MeshInstance3D = p1.blob_shadow
+	_check("blob shadow jump shrink/fade/floor", blob_air.scale.x < blob_ground_scale * 0.75
+		and float((p1.blob_mat as ShaderMaterial).get_shader_parameter("alpha_v")) < blob_ground_alpha * 0.6
+		and absf(blob_air.global_position.y - 0.02) < 0.01)
+	p1.root.position.y = 0.0
+	# Edge snapshot: repeated reads in one frame agree (no refire), and
+	# flush clears any pending edge.
+	_poll_input_edges()
+	_check("joy edge snapshot stable", _joy_pressed(JOY_BUTTON_Y) == _joy_pressed(JOY_BUTTON_Y)
+		and _pressed(KEY_J) == _pressed(KEY_J))
+	_flush_input()
+	_check("flush clears edges", not _joy_pressed(JOY_BUTTON_A) and not _pressed(KEY_ENTER))
+	_back_to_select()
 	print("PORT_TEST DONE failures=", test_failures)
 	# Same exit cleanup as CPU matches (intermittent 2-ObjectDB leak).
 	await _cleanup_exit()

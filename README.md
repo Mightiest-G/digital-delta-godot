@@ -25,7 +25,18 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --headless --path . -- --test   (192 PASS / 0 FAIL, 2026-12-28 round 6)
+Test: godot --headless --path . -- --test   (204 PASS / 0 FAIL, 2026-12-29 round 8)
+Round 8 (2026-12-29): skin shader carries full PBR (emission/metallic-/
+roughness-/AO textures with channels, normal scale, UV1/UV2 transforms,
+smooth bone-weight blend); Thema gold arm armor excluded by colour +
+metallic gate; boneless/bone-array-less surfaces keep their material (no
+white recolour), no-surface meshes skipped; blob shadow sized per fighter,
+shrinks+fades with jump height, floor-locked; Burger planters moved outside
+the fight lane (occlusion test); input edges snapshotted once per physics
+frame (held-button refire fixed, keyboard + pad); P2 buffer/run/select/end
+parity. Web service worker: cache puts waitUntil, quota uses decoded sizes,
+old cache kept until the new set is fully cached (offline falls back to the
+old shell rather than a half-cached mix).
 Round 6 (2026-12-28): versioned immutable web deploy (web/v-<hash>/, 1y cache + service worker; repeat visits no longer re-download ~125MB), hidden BurgerBell GLB excluded from web pack, Erica/Gina warm/golden-brown + Thema brown face/arms via bone-weighted skin shader (gi/dress/gold armor untouched), Burger menu boards labelled on posts + contact shadows + foreground parking bays, select opaque bg/hint fit, rounds pill off roofline, help backing. Live pck sha256 4d9e71ad, version v-17161e825c8d.
 Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
 6.93 s) play a windowed strike portion at capped speed (3.4x, seek past
@@ -46,13 +57,19 @@ S crouch (ducks specials), F throw (beats block),
 P pause, N music mute, V cycle arena, F9 AI dummy, R restart, Esc back (works after match).
 Round intro holds fighters/timer, then FIGHT. Block chip is 5% and cannot KO.
 Gamepad: stick/dpad move, X light, Y heavy, B dodge, A jump, LB block,
-RB special, LT ult, right-stick throw, dpad-down crouch (edge-triggered).
+RB special, LT ult, RT run, right-stick throw, dpad-down crouch
+(edge-triggered, one snapshot per physics frame so held buttons in an
+elif chain cannot refire).
 Touch buttons auto-hide on desktop/keyboard, show on first touch, pin via
 select-screen TOUCH button; touch set includes run/crouch/throw/speech/help.
 Select screen has character-art portraits, bigger buttons, 2P/speech/help/touch row.
 2P: arrows move, Up jump, ' dodge, Right-Shift run, , light . heavy / special M ult,
-0 throw, ; crouch, Down block. P1 run is Left-Shift. Gamepad select: dpad/stick
-pick, LB/RB arena, A/Start fight, Y 2P, X story/versus.
+0 throw, ; crouch, Down block. P1 run is Left-Shift (pad RT either side).
+P2 taps buffer during a swing like P1; no air block/crouch. Gamepad select:
+pad 1 dpad/stick picks P1 + opponent, pad 2 left/right picks its own fighter,
+either pad LB/RB arena, A/Start fight, Y 2P, X story/versus; either pad also
+pauses (Start), backs out (Back), and at match end A advances / X rematches /
+B selects.
 
 Round 5 (2026-12-28 fifth playtest): web package cut by excluding duplicate
 external textures (GLBs embed their own) and disabling LOD/shadow-mesh
