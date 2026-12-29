@@ -279,7 +279,9 @@ func _ready() -> void:
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
 	board_demo = "--board-demo" in OS.get_cmdline_user_args()
 	if board_demo: demo_mode = true; sel_p1 = "Thema"; sel_cpu = "Nate"; sel_arena = 4
+	var seeded := false
 	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--seed="): seeded = true
 		if a.begins_with("--p1="): sel_p1 = a.trim_prefix("--p1=")
 		if a.begins_with("--cpu="): sel_cpu = a.trim_prefix("--cpu=")
 		if a.begins_with("--arena="): sel_arena = clampi(int(a.trim_prefix("--arena=")), 0, 9)
@@ -287,6 +289,17 @@ func _ready() -> void:
 		if a.begins_with("--story-stage="): game_mode = "Story"; story_stage = clampi(int(a.trim_prefix("--story-stage=")), 0, 4)
 		if a == "--cpu-vs-cpu": cpu_vs_cpu = true
 		if a.begins_with("--seed="): rng.seed = int(a.trim_prefix("--seed=")); fx_rng.seed = rng.seed + 7919
+	# Round 9: every scripted mode (test/demo/shot/cpu) is seeded by
+	# default — screenshots used to roll rng.randomize() so the same
+	# shot differed run to run. --seed=N still overrides.
+	if not seeded and (test_mode or demo_mode or cpu_vs_cpu or board_demo
+			or "--shot-only" in OS.get_cmdline_user_args()
+			or "--select-shot" in OS.get_cmdline_user_args()
+			or "--win-shot" in OS.get_cmdline_user_args()
+			or "--idle-lineup" in OS.get_cmdline_user_args()
+			or "--touch-shot" in OS.get_cmdline_user_args()
+			or "--reel" in OS.get_cmdline_user_args()):
+		rng.seed = 20261229; fx_rng.seed = 20261229 + 7919
 	_build_lights()
 	_build_sfx()
 	_build_bgm()
@@ -841,9 +854,10 @@ func _arena_dressing(arena_id: String) -> void:
 	# Centre mark is a painted RING, not a solid mustard disc (round 7:
 	# the filled cylinder read as a mustard puddle under the fighters).
 	var ring := MeshInstance3D.new(); var tm := TorusMesh.new()
-	tm.inner_radius = 0.78; tm.outer_radius = 0.92; tm.rings = 40; tm.ring_segments = 6
-	tm.material = _mat(line_col.darkened(0.35)); ring.mesh = tm
-	ring.position = Vector3(0, 0.014, -0.1); ring.scale.y = 0.08
+	tm.inner_radius = 0.70; tm.outer_radius = 1.00; tm.rings = 48; tm.ring_segments = 6
+	tm.material = _mat(line_col.darkened(0.12)); ring.mesh = tm
+	ring.position = Vector3(0, 0.02, -0.1); ring.scale.y = 0.14
+	ring.set_meta("centre_ring", true)  # round 9: pixel-tested hollow, not a manhole disc
 	arena_root.add_child(ring)
 	match arena_id:
 		"BurgerBell":
@@ -1115,8 +1129,11 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	var blob_d := 1.35 * clampf(_fighter_scale(id) / 1.8, 0.82, 1.30)
 	bqm.size = Vector2(blob_d, blob_d); bqm.orientation = PlaneMesh.FACE_Y
 	var bsh := Shader.new()
-	bsh.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, depth_draw_never;\nuniform float alpha_v = 0.42;\nvoid fragment() { float d = distance(UV, vec2(0.5)) * 2.0; ALBEDO = vec3(0.01, 0.01, 0.03); ALPHA = alpha_v * smoothstep(1.0, 0.25, d); }"
-	var bmat := ShaderMaterial.new(); bmat.shader = bsh
+	bsh.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, depth_draw_never;\nuniform float alpha_v = 0.50;\nvoid fragment() { float d = distance(UV, vec2(0.5)) * 2.0; ALBEDO = vec3(0.01, 0.01, 0.03); ALPHA = alpha_v * (1.0 - smoothstep(0.25, 1.0, d)); }"
+	var bmat := ShaderMaterial.new(); bmat.shader = bsh; bmat.render_priority = 2  # draw over floor decals/lines
+	# Round 9: shader used smoothstep(1.0, 0.25, d) — reversed edges are
+	# undefined in GLSL and Mesa returned 0, so the blob was invisible
+	# in every screenshot while node-valid tests passed.
 	bqm.material = bmat; blob.mesh = bqm
 	blob.position = Vector3(0, 0.02, 0); blob.set_meta("contact_shadow", true)
 	root.add_child(blob)
@@ -1719,11 +1736,14 @@ func _process(delta: float) -> void:
 		if is_instance_valid(f.get("blob_shadow")):
 			var blob: MeshInstance3D = f.blob_shadow
 			var hgt: float = maxf(f.root.position.y, 0.0)
-			blob.position.y = -hgt + 0.02  # stays on the floor (y=0.02 world)
+			# World-locked just above floor top (-0.02): root settles at
+			# y=-0.05, so a fixed local +0.02 put the blob UNDER the slab
+			# (round 9 pixel test caught what node checks never did).
+			blob.position.y = 0.03 - f.root.position.y
 			var bs := clampf(1.0 - hgt * 0.30, 0.35, 1.0)
 			blob.scale = Vector3(bs, 1.0, bs)
 			if f.get("blob_mat") is ShaderMaterial:
-				(f.blob_mat as ShaderMaterial).set_shader_parameter("alpha_v", 0.42 * clampf(1.0 - hgt * 0.48, 0.22, 1.0))
+				(f.blob_mat as ShaderMaterial).set_shader_parameter("alpha_v", 0.50 * clampf(1.0 - hgt * 0.48, 0.22, 1.0))
 		var target: float = float(f.get("ground_target", 0.0))
 		var cur: float = float(f.get("ground_cur", target))
 		if not is_equal_approx(cur, target):
@@ -2131,6 +2151,15 @@ var sel_story_btn: Button
 var sel_util_btns := {}
 func _portrait_path(id: String) -> String:
 	return "res://assets/portraits/%s.jpg" % id
+
+func _portrait_modulate(id: String) -> Color:
+	# Round 9 portrait light: Erica warm/golden (never pale), Milky
+	# lifted so dark fur/face read on the select panel (source images
+	# also re-graded; modulate is the in-engine guarantee).
+	match id:
+		"Erica", "EricaCombat": return Color(1.14, 1.05, 0.92)
+		"Milky": return Color(1.22, 1.20, 1.16)
+		_: return Color.WHITE
 func _build_select() -> void:
 	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
 	var bg := ColorRect.new(); bg.size = Vector2(1280, 720)
@@ -2287,8 +2316,10 @@ func _style_button(b: Button, bg: Color, fg: Color) -> void:
 func _refresh_select() -> void:
 	if sel_portrait_p1 and ResourceLoader.exists(_portrait_path(sel_p1)):
 		sel_portrait_p1.texture = load(_portrait_path(sel_p1))
+		sel_portrait_p1.modulate = _portrait_modulate(sel_p1)
 	if sel_portrait_cpu and ResourceLoader.exists(_portrait_path(sel_cpu)):
 		sel_portrait_cpu.texture = load(_portrait_path(sel_cpu))
+		sel_portrait_cpu.modulate = _portrait_modulate(sel_cpu)
 	if sel_story_btn:
 		sel_story_btn.text = "STORY (vs %s, %d/5)" % [
 			_roster_entry(STORY_LADDER[clampi(story_stage, 0, STORY_LADDER.size() - 1)])[1],
@@ -3648,6 +3679,19 @@ func _check(label: String, ok: bool) -> void:
 	print("PORT_TEST ", "PASS " if ok else "FAIL ", label)
 	if not ok: test_failures += 1
 
+func _quit_clean(code := 0) -> void:
+	# Round 9: shot/demo exits skipped cleanup and leaked 4 ObjectDB
+	# instances into every screenshot log. Same cleanup as test exit.
+	await _cleanup_exit()
+	get_tree().quit(code)
+
+func _lum_at(img: Image, world: Vector3) -> float:
+	var px := camera.unproject_position(world)
+	var x := clampi(int(px.x), 0, img.get_width() - 1)
+	var y := clampi(int(px.y), 0, img.get_height() - 1)
+	var c := img.get_pixel(x, y)
+	return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+
 func _save_shot(path: String) -> void:
 	await get_tree().create_timer(0.5).timeout
 	_update_hud()
@@ -4484,8 +4528,37 @@ func _run_tests() -> void:
 	var blob_air: MeshInstance3D = p1.blob_shadow
 	_check("blob shadow jump shrink/fade/floor", blob_air.scale.x < blob_ground_scale * 0.75
 		and float((p1.blob_mat as ShaderMaterial).get_shader_parameter("alpha_v")) < blob_ground_alpha * 0.6
-		and absf(blob_air.global_position.y - 0.02) < 0.01)
+		and absf(blob_air.global_position.y - 0.03) < 0.01)
 	p1.root.position.y = 0.0
+	# --- round-9 pixel behavior (not node-valid): blob shadow actually
+	# darkens floor pixels, centre ring is hollow (rim painted, centre
+	# floor), portraits lit warm/readable. Reversed smoothstep made the
+	# blob alpha 0 on Mesa while every node check passed.
+	p1.root.position = Vector3(-2.4, 0, 0); cpu.root.position = Vector3(2.4, 0, 0)
+	p1.facing = 1.0; cpu.facing = -1.0
+	for i in 30: _update_camera(0.05)
+	await get_tree().create_timer(0.35).timeout
+	for i in 3: await get_tree().process_frame
+	var shot := get_viewport().get_texture().get_image()
+	var floor_lum := _lum_at(shot, Vector3(-3.7, 0, 0.75))
+	var blob_lum := (_lum_at(shot, Vector3(-2.18, 0, 0.18)) + _lum_at(shot, Vector3(-2.62, 0, 0.18))) * 0.5
+	var ring_centre := _lum_at(shot, Vector3(0, 0, -0.1))
+	var ring_rim := _lum_at(shot, Vector3(0.85, 0.02, -0.1))
+	print("PORT pixel floor=", floor_lum, " blob=", blob_lum, " ring_centre=", ring_centre, " ring_rim=", ring_rim)
+	_check("blob shadow darkens floor pixels", blob_lum < floor_lum * 0.92)
+	_check("centre ring hollow: rim painted, centre floor", ring_rim > ring_centre + 0.07 and absf(ring_centre - floor_lum) < 0.09)
+	var erica_img: Image = (load(_portrait_path("Erica")) as Texture2D).get_image()
+	var milky_img: Image = (load(_portrait_path("Milky")) as Texture2D).get_image()
+	erica_img.resize(32, 32); milky_img.resize(32, 32)
+	var e_sum := Vector3.ZERO; var m_lum := 0.0
+	for yy in 32:
+		for xx in 32:
+			var ec := erica_img.get_pixel(xx, yy); e_sum += Vector3(ec.r, ec.g, ec.b)
+			var mc := milky_img.get_pixel(xx, yy); m_lum += 0.2126 * mc.r + 0.7152 * mc.g + 0.0722 * mc.b
+	m_lum /= 1024.0
+	print("PORT portrait erica_rgb=", e_sum / 1024.0, " milky_lum=", m_lum)
+	_check("erica portrait warm/golden + modulate", e_sum.x > e_sum.z * 1.35 and _portrait_modulate("Erica").r > 1.1 and _portrait_modulate("Erica").b < 1.0)
+	_check("milky portrait readable, not black + modulate", m_lum > 0.24 and _portrait_modulate("Milky").r > 1.15)
 	# Edge snapshot: repeated reads in one frame agree (no refire), and
 	# flush clears any pending edge.
 	_poll_input_edges()
@@ -4515,7 +4588,7 @@ func _win_shot() -> void:
 	p1_rounds = 1
 	_end_round(true, "K.O.")
 	await _save_shot("res://screenshot-win.png")
-	get_tree().quit(0)
+	await _quit_clean(0)
 
 func _idle_lineup() -> void:
 	# Shared-bank cast in the new Meshy Fighting_Idle, facing camera.
@@ -4531,7 +4604,7 @@ func _idle_lineup() -> void:
 	camera.global_position = Vector3(0, 1.9, 7.6)
 	camera.look_at(Vector3(0, 1.35, 0))
 	await _save_shot("res://screenshot-idle-lineup.png")
-	get_tree().quit(0)
+	await _quit_clean(0)
 
 func _run_reel() -> void:
 	# 1280x720 movie-capture sequence: Mali idle -> combo -> win banner.
@@ -4555,7 +4628,7 @@ func _run_reel() -> void:
 
 func _select_shot() -> void:
 	await _save_shot("res://screenshot-select.png")
-	get_tree().quit(0)
+	await _quit_clean(0)
 
 func _run_board_demo() -> void:
 	# Thema Meshy skate chain with board tracking, for movie capture.
@@ -4576,7 +4649,7 @@ func _run_board_demo() -> void:
 			camera.look_at(Vector3(-0.5, 1.0, 0))
 			_update_hud()
 	print("BOARD DEMO DONE")
-	get_tree().quit(0)
+	await _quit_clean(0)
 
 func _run_demo() -> void:
 	await get_tree().create_timer(1.0).timeout
@@ -4584,7 +4657,7 @@ func _run_demo() -> void:
 	_play(p1, "idle"); _play(cpu, "idle")
 	await _save_shot("res://screenshot-demo.png")
 	if "--shot-only" in OS.get_cmdline_user_args():
-		get_tree().quit(0); return
+		await _quit_clean(0); return
 	p1.root.position = Vector3(-1.0, 0.05, 0); cpu.root.position = Vector3(1.0, 0, 0)
 	p1.facing = 1.0
 	_attack(p1, cpu, false)
@@ -4592,4 +4665,4 @@ func _run_demo() -> void:
 	p1.lock = 0.0; _attack(p1, cpu, true)
 	await get_tree().create_timer(1.2).timeout
 	print("DEMO DONE")
-	get_tree().quit(0)
+	await _quit_clean(0)
