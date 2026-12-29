@@ -25,7 +25,23 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --headless --path . -- --test   (204 PASS / 0 FAIL, 2026-12-29 round 8)
+Test: xvfb-run -a godot --path . -- --test   (round 10, 2026-12-29: 216 PASS / 0 FAIL)
+Do NOT use --headless for the suite: round-9 pixel checks read the
+viewport image, which the headless dummy driver never renders (black/
+empty frame = false failures). xvfb gives a real GL framebuffer.
+Round 10 (2026-12-29): persistence -- story stage/cleared, mode, picks,
+arena, 2P, mute, speech and touch-pin save to user:// on every change
+and reload at boot (CLI args override; scripted/test modes never touch
+the player's save; tampered values clamped/ignored). SW: Range requests
+answered as 206 slices from the full body (partials never cached),
+quota decided BEFORE the big fetch with a low-storage note to the page,
+updateViaCache none; speech bridge no longer cancels queued lines and
+stale pending lines expire. Touch speech/help live while paused and at
+match end, hiding touch clears stuck holds; all 25 roster buttons
+verified on-screen; Simon ~6 ft (1.83 m, scale 1.87, gorilla, no
+staff); Thema pale-gold trim excluded from skin gate (b > 0.48r);
+Jeremy boombox hand-sized (0.72 m); Oak dirt path covers the floor
+seam, benches have legs/shadows, bins out of the fight lane. Web v-51af160fb116.
 Round 8 (2026-12-29): skin shader carries full PBR (emission/metallic-/
 roughness-/AO textures with channels, normal scale, UV1/UV2 transforms,
 smooth bone-weight blend); Thema gold arm armor excluded by colour +

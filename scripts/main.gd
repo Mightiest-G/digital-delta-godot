@@ -41,7 +41,7 @@ const ROSTER := [
  ["Ramon","Ramon",1.78,"RamonTablet",false],["Lyon","Lyon",1.80,"LyonSword",false],
  ["Pink","Pink",1.68,"PinkChain",false],["Damon","Damon",1.82,"",false],
  ["Mobius","Mobius",1.85,"",false],["Nefarious","Nefarious",1.83,"",false],
- ["Simon","Simon",1.76,"",false],["Gordan","Gordan",1.84,"GordanGloves",false],
+ ["Simon","Simon",1.83,"",false],["Gordan","Gordan",1.84,"GordanGloves",false],  # Simon ~6ft gorilla, no staff
  ["Eric","Eric",1.70,"",false],["Monica","Monica",1.70,"",false],
  ["Natrena","Natrena",1.72,"",false],["Oscur","Oscur",1.60,"",false],
  ["Chronos","Chronos",1.88,"",false],["MaliceKing","Malice King",1.90,"MaliceBlade",false],
@@ -71,7 +71,7 @@ const ARENA_CAM := {
 # board at feet. Rotations tuned from phase2 weapon sheet renders.
 const WEAPON_FIT := {
  "EricaSword":["RightHand",1.55,Vector3(0,0,0),Vector3(0,0.05,0.02)],
- "JeremyBoombox":["RightHand",1.12,Vector3(90,0,0),Vector3(0,0.10,0.08)],
+ "JeremyBoombox":["RightHand",0.72,Vector3(90,0,0),Vector3(0,0.10,0.08)],
  "ThemaBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.25,0.10)],
  "ThemaYellowBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.32,0.10)],
  "NateGun":["RightHand",0.95,Vector3(0,0,0),Vector3(0,0.10,0.06)],
@@ -81,8 +81,10 @@ const WEAPON_FIT := {
  "PinkChain":["RightHand",1.45,Vector3(0,0,0),Vector3(0,0.05,0.02)],
  "GordanGloves":["RightHand",0.75,Vector3(90,0,0),Vector3(0,0.08,0.04)],
  "MaliceBlade":["RightHand",1.80,Vector3(0,0,0),Vector3(0,0.05,0.02)]}
-# Move step: [name, dmg(Unity/100, HP=100), knock, launch, lunge, radius,
-# duration, hop]. Chains verbatim from Unity combo controllers.
+# Move step: [name, dmg, knock, launch, lunge, radius, duration, hop].
+# Damage is in current HP units (max HP = FIGHTER_STATS hp x HP_SCALE,
+# then x attacker dmg_mul in _apply_hit) -- NOT Unity HP=100 units.
+# Chains verbatim from Unity combo controllers.
 const CHAINS := {
  "Jeremy":[["Volume Click",2.8,2.2,0.3,1.4,0.36,0.32,0],["Short Sonic Jab",4.2,3.1,0.5,3.4,0.34,0.34,0],
   ["Barrier Raise",1.8,3.4,0.2,0.4,0.85,0.78,0],["Bass Upper",7.6,3.2,7.2,2.2,0.40,0.46,2.4],
@@ -271,6 +273,58 @@ const STORY_LADDER := ["Milky","Pink","Damon","Nefarious","MaliceKing"]
 var bound_x := BOUND_X
 var fight_gen := 0  # bumped on every fight/round restart; async guards capture it
 var _preload_requested := {}  # threaded-load paths already requested this session
+# Round 10 persistence: story progress + settings survive relaunch
+# (user:// ConfigFile; on web this is IndexedDB-backed). Scripted modes
+# (test/demo/cpu/shots) never read or write it, so runs stay deterministic
+# and tests cannot clobber the player's save.
+const SAVE_PATH := "user://digital-delta-settings.cfg"
+var _scripted_mode := false
+func _save_settings(path := SAVE_PATH) -> void:
+	if _scripted_mode and path == SAVE_PATH: return
+	var cfg := ConfigFile.new()
+	cfg.set_value("game", "mode", game_mode)
+	cfg.set_value("game", "sel_p1", sel_p1)
+	cfg.set_value("game", "sel_cpu", sel_cpu)
+	cfg.set_value("game", "sel_arena", sel_arena)
+	cfg.set_value("game", "two_player", two_player)
+	cfg.set_value("story", "stage", story_stage)
+	cfg.set_value("story", "cleared", story_cleared)
+	cfg.set_value("settings", "bgm_muted", bgm_muted)
+	cfg.set_value("settings", "speech_on", speech_on)
+	cfg.set_value("settings", "touch_manual", touch_manual)
+	var err := cfg.save(path)
+	if err != OK: print("PORT settings save failed err=", err)
+func _load_settings(path := SAVE_PATH) -> bool:
+	if _scripted_mode and path == SAVE_PATH: return false
+	var cfg := ConfigFile.new()
+	if cfg.load(path) != OK: return false
+	var ids: Array = ROSTER.map(func(r): return r[0])
+	var m = cfg.get_value("game", "mode", game_mode)
+	if m in ["Story", "Versus"]: game_mode = m
+	var p1id = cfg.get_value("game", "sel_p1", sel_p1)
+	if p1id in ids: sel_p1 = p1id
+	var cpuid = cfg.get_value("game", "sel_cpu", sel_cpu)
+	if cpuid in ids: sel_cpu = cpuid
+	var ar = cfg.get_value("game", "sel_arena", sel_arena)
+	if typeof(ar) in [TYPE_INT, TYPE_FLOAT]: sel_arena = clampi(int(ar), 0, ARENAS.size() - 1)
+	var tp = cfg.get_value("game", "two_player", two_player)
+	if typeof(tp) == TYPE_BOOL: two_player = tp
+	var st = cfg.get_value("story", "stage", story_stage)
+	if typeof(st) in [TYPE_INT, TYPE_FLOAT]: story_stage = clampi(int(st), 0, STORY_LADDER.size() - 1)
+	var cl = cfg.get_value("story", "cleared", story_cleared)
+	if typeof(cl) == TYPE_BOOL: story_cleared = cl
+	var mu = cfg.get_value("settings", "bgm_muted", bgm_muted)
+	if typeof(mu) == TYPE_BOOL: bgm_muted = mu
+	var sp = cfg.get_value("settings", "speech_on", speech_on)
+	if typeof(sp) == TYPE_BOOL: speech_on = sp
+	var tm = cfg.get_value("settings", "touch_manual", touch_manual)
+	if typeof(tm) == TYPE_BOOL: touch_manual = tm
+	if game_mode == "Story":
+		if not _roster_entry(sel_p1)[4]: sel_p1 = "Erica"
+		sel_cpu = STORY_LADDER[story_stage]
+	print("PORT settings loaded mode=", game_mode, " stage=", story_stage,
+		" mute=", bgm_muted, " speech=", speech_on, " touch=", touch_manual, " 2p=", two_player)
+	return true
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS  # pause menu keys keep working
@@ -278,6 +332,15 @@ func _ready() -> void:
 	test_mode = "--test" in OS.get_cmdline_user_args()
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
 	board_demo = "--board-demo" in OS.get_cmdline_user_args()
+	_scripted_mode = test_mode or demo_mode or board_demo \
+		or "--cpu-vs-cpu" in OS.get_cmdline_user_args() \
+		or "--shot-only" in OS.get_cmdline_user_args() \
+		or "--select-shot" in OS.get_cmdline_user_args() \
+		or "--win-shot" in OS.get_cmdline_user_args() \
+		or "--idle-lineup" in OS.get_cmdline_user_args() \
+		or "--touch-shot" in OS.get_cmdline_user_args() \
+		or "--reel" in OS.get_cmdline_user_args()
+	_load_settings()  # CLI args below still override the saved picks
 	if board_demo: demo_mode = true; sel_p1 = "Thema"; sel_cpu = "Nate"; sel_arena = 4
 	var seeded := false
 	for a in OS.get_cmdline_user_args():
@@ -443,7 +506,7 @@ func _fighter_scale(id: String) -> float:
 		"Erica": return 1.55
 		"Gina": return 1.82
 		"Milky": return 1.88  # round 4: apes differentiated by size
-		"Simon": return 2.02  # gorilla, taller than Milky
+		"Simon": return 1.87  # ~6 ft at display scale (1.83 m x ~1.8), gorilla, no staff
 		"Mobius": return 2.08  # biggest ape
 		"Oscur": return 2.30  # was tiny next to the cast
 		"MaliceKing": return 1.75  # throne sculpt; standing idle, grounded (model regen flagged)
@@ -1000,16 +1063,26 @@ func _arena_dressing(arena_id: String) -> void:
 			_dress_cyl(Vector3(6.8, 1.5, -2.6), 0.09, 3.0, Color(0.35, 0.35, 0.38))
 			_dress_box(Vector3(6.8, 3.05, -2.6), Vector3(0.7, 0.18, 0.18), Color(0.95, 0.85, 0.45))
 		"OakTreePark":
+			# Dirt path over the fight lane covers the GLB-grass/procedural-
+			# floor seam (clip discards GLB at z>0.9, colours never matched).
+			_dress_box(Vector3(0, 0.006, -0.1), Vector3(17, 0.012, 3.4), Color(0.55, 0.44, 0.30), 0.0, "oak_path")
 			for tx in [-8.6, 8.6]:  # trees framing the stage
 				_dress_cyl(Vector3(tx, 1.4, -6.0), 0.22, 2.8, Color(0.40, 0.28, 0.18))
 				var canopy := MeshInstance3D.new(); var sm3 := SphereMesh.new()
 				sm3.radius = 1.25; sm3.height = 2.2; sm3.material = _mat(Color(0.22, 0.52, 0.24))
 				canopy.mesh = sm3; canopy.position = Vector3(tx, 3.5, -6.0)
 				arena_root.add_child(canopy)
-			for i in 3:
-				_dress_box(Vector3(-5.0 + i * 5.0, 0.45, -3.0), Vector3(2.2, 0.12, 0.6), Color(0.52, 0.36, 0.20))
-				_dress_box(Vector3(-5.0 + i * 5.0, 0.85, -3.32), Vector3(2.2, 0.55, 0.1), Color(0.52, 0.36, 0.20))
-				_dress_cyl(Vector3(-6.8 + i * 6.8, 0.5, -2.4), 0.32, 1.0, Color(0.25, 0.45, 0.30))
+			for i in 3:  # benches WITH legs + contact shadows (seats floated)
+				var bx2 := -5.0 + i * 5.0
+				_dress_box(Vector3(bx2, 0.45, -3.0), Vector3(2.2, 0.12, 0.6), Color(0.52, 0.36, 0.20), 0.0, "oak_bench")
+				_dress_box(Vector3(bx2, 0.85, -3.32), Vector3(2.2, 0.55, 0.1), Color(0.52, 0.36, 0.20), 0.0, "oak_bench")
+				for lx in [-0.95, 0.95]:
+					_dress_box(Vector3(bx2 + lx, 0.20, -3.0), Vector3(0.12, 0.40, 0.5), Color(0.30, 0.30, 0.34), 0.0, "oak_bench_leg")
+					_dress_box(Vector3(bx2 + lx, 0.62, -3.32), Vector3(0.10, 0.85, 0.10), Color(0.30, 0.30, 0.34), 0.0, "oak_bench_leg")
+				_contact_shadow(Vector3(bx2, 0, -3.05), Vector3(2.6, 0, 1.1))
+			for bx3 in [-8.2, 8.2]:  # bins at the edges, not in the fight lane
+				_dress_cyl(Vector3(bx3, 0.5, -2.4), 0.32, 1.0, Color(0.25, 0.45, 0.30))
+				_contact_shadow(Vector3(bx3, 0, -2.4), Vector3(0.9, 0, 0.9))
 		"SchoolCourtyard":
 			for i in 9:  # fence posts behind the planters
 				_dress_box(Vector3(-8.0 + i * 2.0, 0.85, -4.6), Vector3(0.12, 1.7, 0.12), Color(0.45, 0.47, 0.52))
@@ -1204,9 +1277,10 @@ void fragment() {
 	float lum = dot(col, vec3(0.299, 0.587, 0.114));
 	bool gate = false;
 	if (skin_mode == 0) gate = lum > 0.40 && col.r > col.b + 0.08 && col.r >= col.g - 0.04;
-	// Thema: gold armor is r>>b; skin keeps b > 0.35*r. Metallic armor
+	// Thema: gold armor/trim is r>>b (even pale gold trim b < 0.48*r);
+	// brown skin keeps b > 0.48*r. Metallic armor
 	// never recolours either (round 8: her arm armor went brown).
-	else if (skin_mode == 1) gate = lum > 0.22 && col.r > col.b + 0.16 && col.g > col.b + 0.05 && col.b > col.r * 0.35;
+	else if (skin_mode == 1) gate = lum > 0.22 && col.r > col.b + 0.16 && col.g > col.b + 0.05 && col.b > col.r * 0.48;
 	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;
 	if (gate && metallic < 0.35) {
 		// Smooth bone-weight blend, not a hard 0.45 step (seam line).
@@ -1719,9 +1793,13 @@ func _update_board(f: Dictionary, delta: float, snap := false) -> void:
 
 func _process(delta: float) -> void:
 	if exiting: return
-	if pending_speech != "" and Time.get_ticks_msec() / 1000.0 - last_speech_at >= 2.8:
-		var t := pending_speech; pending_speech = ""
-		_speak(t)
+	if pending_speech != "":
+		var _now := Time.get_ticks_msec() / 1000.0
+		if _now - pending_speech_at > 5.0:
+			pending_speech = ""  # stale line (mode/fight moved on): drop, never speak late
+		elif _now - last_speech_at >= 2.8:
+			var t := pending_speech; pending_speech = ""
+			_speak(t)
 	if paused_game: return
 	# Grounding smoothing: per-clip ground offsets differ by up to ~0.8 m
 	# (idle_drop vs shared-bank drop); snapping model.position.y on every
@@ -2037,7 +2115,7 @@ func _build_hud() -> void:
 	hud.help_bg = help_bg
 	hud.help = _label(layer, Vector2(20, 668), 14,
 		"A/D move  Shift run  Space jump  J combo  K heavy  B block  C dodge  S crouch  F throw  L special  U ult\nP pause  N music  T speech  H status  V arena  R restart  Esc  |  Pad: Start/Back  |  2P: arrows + , . /")
-	_set_touch_visible(DisplayServer.is_touchscreen_available() and not test_mode and not demo_mode)
+	_set_touch_visible((touch_manual or DisplayServer.is_touchscreen_available()) and not test_mode and not demo_mode)
 	hud.help.size = Vector2(1240, 40)
 	hud.help.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 	hud.help.add_theme_constant_override("outline_size", 6)
@@ -2045,6 +2123,7 @@ func _build_hud() -> void:
 var touch_held := {}
 func _set_touch_visible(v: bool) -> void:
 	touch_visible = v
+	if not v: touch_held.clear()  # hiding mid-press never fires button_up: no stuck move/block
 	if hud.has("touch_btns"):
 		for b in hud.touch_btns.values(): b.visible = v
 	if hud.has("help"): hud.help.visible = not v  # touch set replaces the help line
@@ -2060,6 +2139,7 @@ func _advance_match() -> void:
 		else:
 			story_stage = 0; story_cleared = false
 			_speak("Story clear! New ladder, first rival Milky.", true)
+		_save_settings()
 		_start_fight()
 	else:
 		_restart_match()
@@ -2080,7 +2160,7 @@ func _back_to_select() -> void:
 
 func _toggle_mute() -> void:
 	# Works in 2P too (N was gated off there).
-	bgm_muted = not bgm_muted
+	bgm_muted = not bgm_muted; _save_settings()
 	if bgm_muted:
 		if bgm: bgm.stop()
 		_stop_ambience()
@@ -2099,14 +2179,15 @@ func _touch(act: String, down: bool) -> void:
 		_back_to_select(); return
 	if down and act == "mute":
 		_toggle_mute(); return
-	if paused_game: return
-	if down and act == "restart":
-		_restart_match(); return
-	if round_over: return
+	# Speech/help stay live while paused and at match end (were dead there).
 	if down and act == "speech":
 		_toggle_speech(); return
 	if down and act == "help":
 		_speak(_status_readout(), true); return
+	if paused_game: return
+	if down and act == "restart":
+		_restart_match(); return
+	if round_over: return
 	if down:
 		if act == "jump" and not p1.root.is_on_floor():
 			return  # mid-air tap must not queue a rejump on landing
@@ -2232,7 +2313,7 @@ func _build_select() -> void:
 		ab.position = Vector2(30 + (i % 5) * 248, 574 + (i / 5) * 38); ab.size = Vector2(240, 36)
 		ab.add_theme_font_size_override("font_size", 16)
 		var idx := i
-		ab.pressed.connect(func() -> void: sel_arena = idx; _preload_matchup(); _sfx_named("ui_pick_arena", -9.0); _refresh_select(); _speak("Arena " + ARENAS[idx][1]))
+		ab.pressed.connect(func() -> void: sel_arena = idx; _save_settings(); _preload_matchup(); _sfx_named("ui_pick_arena", -9.0); _refresh_select(); _speak("Arena " + ARENAS[idx][1]))
 		select_layer.add_child(ab); sel_arena_btns.append(ab)
 	# Utility row: touch/mouse access to 2P, speech, help, touch controls
 	for spec in [["2P: OFF", 230, "2p"], ["SPEECH", 430, "speech"],
@@ -2259,13 +2340,13 @@ func _build_select() -> void:
 func _select_util(act: String) -> void:
 	match act:
 		"2p":
-			two_player = not two_player; _sfx_named("ui_2p", -9.0)
+			two_player = not two_player; _save_settings(); _sfx_named("ui_2p", -9.0)
 			_speak("Two player on." if two_player else "Two player off, versus CPU.")
 		"speech": _toggle_speech()
 		"help": _speak(_status_readout(), true)
 		"mute": _toggle_mute()
 		"touch":
-			touch_manual = not touch_manual
+			touch_manual = not touch_manual; _save_settings()
 			_set_touch_visible(touch_manual or DisplayServer.is_touchscreen_available())
 			_speak("Touch controls pinned on." if touch_manual else "Touch controls auto, shown on first touch.")
 	_refresh_select()
@@ -2278,6 +2359,7 @@ func _set_game_mode(m: String) -> void:
 			story_stage = 0; story_cleared = false  # fresh ladder from Milky
 		if not _roster_entry(sel_p1)[4]: sel_p1 = "Erica"
 		sel_cpu = STORY_LADDER[story_stage]
+	_save_settings()
 	_preload_matchup()
 	_refresh_select()
 
@@ -2292,7 +2374,7 @@ func _pick_p1(id: String) -> void:
 		select_info.text = "Story lead: Erica or Jeremy only"
 		_sfx_named("ui_denied", -9.0); _speak("Story lead is Erica or Jeremy only.", true)
 		return
-	sel_p1 = id; _preload_matchup(); _sfx_fighter({"id": id}, "swing", -11.0); _refresh_select(); _speak("Player 1 " + str(_roster_entry(id)[1]))
+	sel_p1 = id; _save_settings(); _preload_matchup(); _sfx_fighter({"id": id}, "swing", -11.0); _refresh_select(); _speak("Player 1 " + str(_roster_entry(id)[1]))
 
 func _pick_cpu(id: String) -> void:
 	if game_mode == "Story":
@@ -2300,7 +2382,7 @@ func _pick_cpu(id: String) -> void:
 		select_info.text = "Story rival is " + rival
 		_sfx_named("ui_denied", -9.0); _speak("Story rival is " + rival + ".", true)
 		return
-	sel_cpu = id; _preload_matchup(); _sfx_fighter({"id": id}, "swing", -11.0, 0.9); _refresh_select(); _speak("Opponent " + str(_roster_entry(id)[1]))
+	sel_cpu = id; _save_settings(); _preload_matchup(); _sfx_fighter({"id": id}, "swing", -11.0, 0.9); _refresh_select(); _speak("Opponent " + str(_roster_entry(id)[1]))
 
 func _style_button(b: Button, bg: Color, fg: Color) -> void:
 	var sb := StyleBoxFlat.new(); sb.bg_color = bg
@@ -2755,7 +2837,7 @@ func _end_round(player_won: bool, reason: String, draw := false) -> void:
 		if game_mode == "Story" and player_won and story_stage < STORY_LADDER.size() - 1:
 			extra = "  •  Enter next rival: " + STORY_LADDER[story_stage + 1]
 		elif game_mode == "Story" and player_won:
-			story_cleared = true
+			story_cleared = true; _save_settings()
 			extra = "  •  STORY CLEAR! Enter: new ladder"
 		hud.banner_sub.text = "%s — %s wins the match  •  Enter/A next  X rematch  B/Esc select%s" % [reason, winner, extra]
 	else:
@@ -2782,6 +2864,7 @@ func _build_bgm() -> void:
 # Desktop: DisplayServer TTS. T toggles speech, H reads status/help.
 var last_speech_at := -10.0
 var pending_speech := ""
+var pending_speech_at := -10.0
 func _speak(text: String, assertive := false) -> void:
 	if text == "": return
 	var now := Time.get_ticks_msec() / 1000.0
@@ -2790,7 +2873,7 @@ func _speak(text: String, assertive := false) -> void:
 		# Non-assertive lines speak at most every 2.8 s; newer replaces older.
 		if text == last_spoken and now - last_speech_at < 5.0: return
 		if now - last_speech_at < 2.8:
-			pending_speech = text; return
+			pending_speech = text; pending_speech_at = now; return
 	pending_speech = ""
 	last_speech_at = now
 	last_spoken = text
@@ -2817,7 +2900,7 @@ func _status_readout() -> String:
 	var side := "to your right" if gap > 0.3 else ("to your left" if gap < -0.3 else "right next to you")
 	return "%s %d health, %d data. %s %d health, %d data, %d meters %s. Round %d, score %d to %d, %d seconds left. J light, K heavy, B block, C dodge, S crouch, F throw, L special at 30 data, U ult at 100, P pause, R restart, Escape select." % [_roster_entry(sel_p1)[1], int(round(p1.hp)), int(p1.data), _roster_entry(sel_cpu)[1], int(round(cpu.hp)), int(cpu.data), int(round(absf(gap))), side, round_num, p1_rounds, cpu_rounds, int(ceil(timer_left))]
 func _toggle_speech() -> void:
-	speech_on = not speech_on
+	speech_on = not speech_on; _save_settings()
 	if speech_on:
 		_speak("Speech on. " + (_select_summary() if mode == "select" else _status_readout()), true)
 	else:
@@ -3353,15 +3436,15 @@ func _physics_process(delta: float) -> void:
 		if mode == "select" and not test_mode:
 			if _pressed(KEY_1): _set_game_mode("Story")
 			if _pressed(KEY_2): _set_game_mode("Versus")
-			if _pressed(KEY_3): two_player = not two_player; _sfx_named("ui_2p", -9.0); _refresh_select(); _speak("Two player on." if two_player else "Two player off, versus CPU.")
+			if _pressed(KEY_3): two_player = not two_player; _save_settings(); _sfx_named("ui_2p", -9.0); _refresh_select(); _speak("Two player on." if two_player else "Two player off, versus CPU.")
 			if _pressed(KEY_T): _toggle_speech()
 			if _pressed(KEY_H): _speak(_status_readout(), true)
 			if _pressed(KEY_Q): _cycle_pick(true, -1)
 			if _pressed(KEY_E): _cycle_pick(true, 1)
 			if _pressed(KEY_Z): _cycle_pick(false, -1)
 			if _pressed(KEY_X): _cycle_pick(false, 1)
-			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
-			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
+			if _pressed(KEY_BRACKETLEFT): sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _save_settings(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
+			if _pressed(KEY_BRACKETRIGHT): sel_arena = (sel_arena + 1) % ARENAS.size(); _save_settings(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
 			if _pressed(KEY_ENTER): _start_fight()
 			# Gamepad select nav (pad-only players could not start a fight):
 			# dpad/stick left-right P1, up-down opponent, LB/RB arena,
@@ -3388,11 +3471,11 @@ func _physics_process(delta: float) -> void:
 			elif _joy_pressed(JOY_BUTTON_DPAD_UP) or jy_edge < 0: _cycle_pick(false, -1)
 			elif _joy_pressed(JOY_BUTTON_DPAD_DOWN) or jy_edge > 0: _cycle_pick(false, 1)
 			elif _joy_pressed(JOY_BUTTON_LEFT_SHOULDER) or _joy_pressed(JOY_BUTTON_LEFT_SHOULDER, 1):
-				sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
+				sel_arena = (sel_arena + ARENAS.size() - 1) % ARENAS.size(); _save_settings(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
 			elif _joy_pressed(JOY_BUTTON_RIGHT_SHOULDER) or _joy_pressed(JOY_BUTTON_RIGHT_SHOULDER, 1):
-				sel_arena = (sel_arena + 1) % ARENAS.size(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
+				sel_arena = (sel_arena + 1) % ARENAS.size(); _save_settings(); _preload_matchup(); _refresh_select(); _speak("Arena " + ARENAS[sel_arena][1])
 			elif _joy_pressed(JOY_BUTTON_Y) or _joy_pressed(JOY_BUTTON_Y, 1):
-				two_player = not two_player; _sfx_named("ui_2p", -9.0); _refresh_select(); _speak("Two player on." if two_player else "Two player off, versus CPU.")
+				two_player = not two_player; _save_settings(); _sfx_named("ui_2p", -9.0); _refresh_select(); _speak("Two player on." if two_player else "Two player off, versus CPU.")
 			elif _joy_pressed(JOY_BUTTON_X) or _joy_pressed(JOY_BUTTON_X, 1):
 				_set_game_mode("Versus" if game_mode == "Story" else "Story")
 			elif _joy_pressed(JOY_BUTTON_LEFT_STICK): _toggle_mute()
@@ -3505,7 +3588,7 @@ func _physics_process(delta: float) -> void:
 			training_dummy = not training_dummy; _sfx_named("ui_dummy", -9.0); _speak("Training dummy on." if training_dummy else "Training dummy off.")
 			print("PORT training dummy ", training_dummy)
 		if _pressed(KEY_V):
-			_build_arena((sel_arena + 1) % ARENAS.size())
+			_build_arena((sel_arena + 1) % ARENAS.size()); _save_settings()
 			_sfx_named("ui_arena_switch", -9.0); _play_ambience(ARENAS[sel_arena][0]); _speak("Arena " + ARENAS[sel_arena][1])
 			_play_bgm("arena")
 		if p1.lock > 0.0:
@@ -3744,7 +3827,7 @@ func _run_tests() -> void:
 	_check("simon fist no weapon", cpu.weapon == null)
 	var ea := _model_aabb(p1.model); var sa := _model_aabb(cpu.model)
 	print("PORT_TEST heights erica=", ea.size.y, " simon=", sa.size.y)
-	_check("simon display height raised", sa.size.y > 3.3 and sa.size.y < 3.7)
+	_check("simon display height ~6ft", sa.size.y > 3.1 and sa.size.y < 3.45)  # 1.83m x display scale
 	# hit volume: whiff at range, hit in range
 	p1.root.position = Vector3(-4, 0.05, 0); cpu.root.position = Vector3(3, 0, 0)
 	p1.facing = 1.0; p1.lock = 0.0; cpu.hp = 100.0
@@ -4355,7 +4438,7 @@ func _run_tests() -> void:
 	for step in _move_set("Erica").chain: erica_chain += float(step[1])
 	_check("erica chain competitive (%.1f)" % erica_chain, erica_chain >= 26.0)
 	_check("ape scales differentiated", _fighter_scale("Mobius") > _fighter_scale("Simon")
-		and _fighter_scale("Simon") > 1.85 and _fighter_scale("Milky") < _fighter_scale("Simon"))
+		and _fighter_scale("Simon") > 1.85 and 1.35 * _fighter_scale("Milky") < 1.83 * _fighter_scale("Simon"))  # display heights: Mobius > Simon ~6ft > Milky
 	_check("oscur scaled up", _fighter_scale("Oscur") >= 2.2)
 	_check("maliceking idle stands", _anim_map("MaliceKing").idle == "Hit1")
 	_check("select targets enlarged", sel_p1_btns["Erica"].size.y >= 38
@@ -4500,7 +4583,7 @@ func _run_tests() -> void:
 	_check("skin shader full PBR", SKIN_SHADER.contains("EMISSION") and SKIN_SHADER.contains("metallic_tex")
 		and SKIN_SHADER.contains("roughness_tex") and SKIN_SHADER.contains("AO =")
 		and SKIN_SHADER.contains("uv1_scale_v") and SKIN_SHADER.contains("smoothstep(0.30, 0.70, skin_w)"))
-	_check("thema gold armor gate", SKIN_SHADER.contains("col.b > col.r * 0.35") and SKIN_SHADER.contains("metallic < 0.35"))
+	_check("thema gold armor gate", SKIN_SHADER.contains("col.b > col.r * 0.48") and SKIN_SHADER.contains("metallic < 0.35"))
 	# Boneless / no-bone-array surface keeps original material (no white
 	# recolor); no-surface mesh is skipped without crashing.
 	var probe := MeshInstance3D.new()
@@ -4566,6 +4649,58 @@ func _run_tests() -> void:
 		and _pressed(KEY_J) == _pressed(KEY_J))
 	_flush_input()
 	_check("flush clears edges", not _joy_pressed(JOY_BUTTON_A) and not _pressed(KEY_ENTER))
+	# --- round-10 regressions ---
+	# Persistence round-trip on a scratch path (never the player's save):
+	# story/settings/mute/speech/touch/2P all survive, tamper is clamped.
+	var keep := [game_mode, sel_p1, sel_cpu, sel_arena, two_player, story_stage,
+		story_cleared, bgm_muted, speech_on, touch_manual]
+	game_mode = "Story"; sel_p1 = "Jeremy"; sel_arena = 2; two_player = true
+	story_stage = 3; story_cleared = false; bgm_muted = true; speech_on = false; touch_manual = true
+	_save_settings("user://dd-test-settings.cfg")
+	game_mode = "Versus"; sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4
+	two_player = false; story_stage = 0; bgm_muted = false; speech_on = true; touch_manual = false
+	var loaded_ok := _load_settings("user://dd-test-settings.cfg")
+	_check("persistence story/settings round-trip", loaded_ok and game_mode == "Story"
+		and sel_p1 == "Jeremy" and sel_cpu == "Nefarious" and sel_arena == 2
+		and two_player and story_stage == 3 and bgm_muted and not speech_on and touch_manual)
+	var bad := ConfigFile.new()
+	bad.set_value("game", "mode", "Bogus"); bad.set_value("game", "sel_p1", "Nobody")
+	bad.set_value("game", "sel_arena", 999); bad.set_value("story", "stage", -5)
+	bad.set_value("settings", "speech_on", "yes")
+	bad.save("user://dd-test-settings.cfg")
+	_load_settings("user://dd-test-settings.cfg")
+	_check("persistence tamper clamped/ignored", game_mode == "Story" and sel_p1 == "Jeremy"
+		and sel_arena == ARENAS.size() - 1 and story_stage == 0 and not speech_on)
+	DirAccess.remove_absolute("user://dd-test-settings.cfg")
+	game_mode = keep[0]; sel_p1 = keep[1]; sel_cpu = keep[2]; sel_arena = keep[3]
+	two_player = keep[4]; story_stage = keep[5]; story_cleared = keep[6]
+	bgm_muted = keep[7]; speech_on = keep[8]; touch_manual = keep[9]
+	_check("simon ~6ft gorilla no staff", _roster_entry("Simon")[2] >= 1.80
+		and _roster_entry("Simon")[2] <= 1.86 and _roster_entry("Simon")[3] == ""
+		and _fighter_scale("Simon") < 1.95)
+	_check("jeremy boombox hand-sized", float(WEAPON_FIT["JeremyBoombox"][1]) <= 0.80)
+	var roster_fit := sel_p1_btns.size() == 25 and sel_cpu_btns.size() == 25
+	for b3 in sel_p1_btns.values() + sel_cpu_btns.values():
+		if b3.position.x < 0 or b3.position.y < 0 or b3.position.x + b3.size.x > 1280 \
+				or b3.position.y + b3.size.y > 720: roster_fit = false
+	_check("roster 25 select buttons all on screen", roster_fit)
+	_build_arena(2)  # OakTreePark
+	var oak_path := false; var bench_legs := 0
+	for c2 in arena_root.get_children():
+		if c2.has_meta("oak_path"): oak_path = true
+		if c2.has_meta("oak_bench_leg"): bench_legs += 1
+	_check("oak seam path + bench legs", oak_path and bench_legs >= 12)
+	# Touch speech/help live at match end; hiding clears stuck holds.
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4; game_mode = "Versus"
+	_start_fight()
+	await get_tree().create_timer(0.2).timeout
+	round_over = true; match_over = true; speech_on = true
+	_touch("speech", true)
+	_check("touch speech works at match end", not speech_on)
+	_touch("speech", true)
+	touch_held["left"] = true
+	_set_touch_visible(false)
+	_check("touch hide clears stuck holds", touch_held.is_empty() and speech_on)
 	_back_to_select()
 	print("PORT_TEST DONE failures=", test_failures)
 	# Same exit cleanup as CPU matches (intermittent 2-ObjectDB leak).
