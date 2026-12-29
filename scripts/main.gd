@@ -404,8 +404,11 @@ func _preload_matchup() -> void:
 	# thread and froze the select screen. Two fighters + their weapons +
 	# the selected arena is a few MB and still kills the first-load hitch
 	# for the fight actually picked. Called on every pick change.
-	var paths: Array = [_fighter_path(sel_p1), _fighter_path(sel_cpu),
-		"res://assets/port/arenas/%s.glb" % ARENAS[sel_arena][0]]
+	var paths: Array = [_fighter_path(sel_p1), _fighter_path(sel_cpu)]
+	# Round 6: BurgerBell GLB is excluded from the web pack (procedural
+	# facade replaces it); never preload a file that is not shipped.
+	if ARENAS[sel_arena][0] != "BurgerBell":
+		paths.append("res://assets/port/arenas/%s.glb" % ARENAS[sel_arena][0])
 	for id in [sel_p1, sel_cpu]:
 		if id == "Ramon": paths += ["res://assets/port/weapons/RamonMouse.glb",
 			"res://assets/port/weapons/RamonTablet.glb"]
@@ -701,15 +704,14 @@ func _build_arena(idx: int) -> void:
 	bx.size = Vector3(20, 1, 8); shape.shape = bx; body.add_child(shape)
 	body.position = Vector3(0, -0.5, 0); arena_root.add_child(body)
 	var path := "res://assets/port/arenas/%s.glb" % ARENAS[idx][0]
-	if ResourceLoader.exists(path):
+	# Round 6: BurgerBell's merged GLB (black diagonal shard, hollow facade)
+	# is no longer loaded or shipped in the web pack at all — the solid
+	# procedural facade in _arena_dressing is the arena.
+	if ARENAS[idx][0] == "BurgerBell":
+		pass
+	elif ResourceLoader.exists(path):
 		var inst: Node3D = load(path).instantiate()
 		arena_root.add_child(inst)
-		if ARENAS[idx][0] == "BurgerBell":
-			# Round 5: the merged GLB slices into a black diagonal shard,
-			# hollow facade and a sign cropped by the HUD. Hide it; the
-			# solid procedural facade in _arena_dressing replaces it.
-			inst.visible = false
-			inst.set_meta("burger_glb_hidden", true)
 		# Unity FitArenaScale/GroundMeshyArena: arena native scale (StreetFloor
 		# already fight-sized 14-26m), deck top grounded to y~0.
 		var floor_node := inst.find_child("StreetFloor", true, false)
@@ -755,7 +757,7 @@ func _build_arena(idx: int) -> void:
 
 const ARENA_CLIP_SHADER := """
 shader_type spatial;
-render_mode diffuse_lambert, specular_schlick_ggx;
+render_mode diffuse_lambert, specular_schlick_ggx, cull_disabled;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 albedo_col : source_color = vec4(1.0);
 uniform float roughness_v = 0.9;
@@ -767,7 +769,6 @@ void fragment() {
 	if (world_pos.z > -1.1 && world_pos.y > 0.12) discard;
 	vec4 tex = texture(albedo_tex, UV);
 	ALBEDO = tex.rgb * albedo_col.rgb;
-	ALPHA = tex.a * albedo_col.a;
 	ROUGHNESS = roughness_v;
 	METALLIC = metallic_v;
 }
@@ -799,6 +800,29 @@ func _dress_cyl(pos: Vector3, r: float, h: float, c: Color) -> void:
 	cm.top_radius = r; cm.bottom_radius = r; cm.height = h
 	cm.material = _mat(c); mi.mesh = cm; mi.position = pos
 	arena_root.add_child(mi)
+
+func _contact_shadow(pos: Vector3, size: Vector3) -> void:
+	# Soft dark ground patch so props/fighters sit ON the floor instead of
+	# floating over a flat slab (round 6; sun shadows alone read too faint
+	# on the Burger Bell asphalt foreground).
+	var mi := MeshInstance3D.new(); var bm := BoxMesh.new()
+	bm.size = Vector3(size.x, 0.02, size.z)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.02, 0.02, 0.04, 0.42)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.material = m; mi.mesh = bm
+	mi.position = Vector3(pos.x, 0.016, pos.z)
+	mi.set_meta("contact_shadow", true)
+	arena_root.add_child(mi)
+
+func _dress_label(text: String, pos: Vector3, px: int, col: Color) -> void:
+	var l := Label3D.new()
+	l.text = text; l.font_size = px; l.pixel_size = 0.0038
+	l.modulate = col; l.outline_size = 10
+	l.outline_modulate = Color(0.08, 0.06, 0.04)
+	l.position = pos; l.set_meta("dress_label", text)
+	arena_root.add_child(l)
 
 func _arena_dressing(arena_id: String) -> void:
 	# Round 4 set dressing, all behind the fight plane (z <= -1.6) or
@@ -843,15 +867,43 @@ func _arena_dressing(arena_id: String) -> void:
 				_dress_box(Vector3(-7.5 + i * 3.0, 0.014, -3.9), Vector3(0.14, 0.028, 1.9), Color(0.92, 0.92, 0.90))
 			_dress_box(Vector3(-3.4, 0.55, -2.0), Vector3(4.6, 1.1, 0.9), Color(0.85, 0.30, 0.22))  # counter
 			_dress_box(Vector3(-3.4, 1.16, -2.0), Vector3(4.8, 0.12, 1.05), Color(0.95, 0.92, 0.85))
-			for i in 3:  # menu boards
-				_dress_box(Vector3(-5.0 + i * 1.7, 2.45, -2.7), Vector3(1.45, 1.0, 0.1), Color(0.16, 0.18, 0.24))
-				_dress_box(Vector3(-5.0 + i * 1.7, 2.45, -2.63), Vector3(1.25, 0.8, 0.04), Color(0.98, 0.80, 0.35))
-			for i in 4:  # stools
-				_dress_cyl(Vector3(-5.2 + i * 1.25, 0.42, -1.35), 0.26, 0.84, Color(0.75, 0.22, 0.18))
+			# Menu boards on posts rooted in the counter (round 6: they
+			# floated blank over the windows). Text faces the camera.
+			var menus := [["BURGERS", "Bell Burger  6", "Double Bell  9", "Chicken Bell  7"],
+				["SIDES", "Fries  3", "Onion Rings  4", "Salad  5"],
+				["DRINKS", "Soda  2", "Shake  4", "Iced Tea  2"]]
+			for i in 3:
+				var mx := -5.0 + i * 1.7
+				_dress_box(Vector3(mx - 0.55, 1.55, -2.45), Vector3(0.09, 0.95, 0.09), Color(0.30, 0.30, 0.34))
+				_dress_box(Vector3(mx + 0.55, 1.55, -2.45), Vector3(0.09, 0.95, 0.09), Color(0.30, 0.30, 0.34))
+				_dress_box(Vector3(mx, 2.45, -2.7), Vector3(1.45, 1.0, 0.1), Color(0.16, 0.18, 0.24))
+				_dress_box(Vector3(mx, 2.45, -2.63), Vector3(1.25, 0.8, 0.04), Color(0.98, 0.80, 0.35))
+				_dress_label(menus[i][0], Vector3(mx, 2.72, -2.58), 64, Color(0.45, 0.10, 0.06))
+				for j in 3:
+					_dress_label(menus[i][j + 1], Vector3(mx, 2.42 - j * 0.21, -2.58), 44, Color(0.16, 0.12, 0.08))
+			_contact_shadow(Vector3(-3.4, 0, -2.0), Vector3(5.4, 0, 1.7))  # counter
+			for i in 4:  # stools with legs + contact shadows
+				var sx := -5.2 + i * 1.25
+				_dress_cyl(Vector3(sx, 0.80, -1.35), 0.28, 0.12, Color(0.75, 0.22, 0.18))
+				_dress_cyl(Vector3(sx, 0.38, -1.35), 0.07, 0.76, Color(0.35, 0.35, 0.40))
+				_dress_cyl(Vector3(sx, 0.04, -1.35), 0.24, 0.08, Color(0.30, 0.30, 0.34))
+				_contact_shadow(Vector3(sx, 0, -1.35), Vector3(0.85, 0, 0.85))
 			for i in 2:  # booth tables right side
 				_dress_box(Vector3(3.6 + i * 2.6, 0.42, -3.4), Vector3(1.5, 0.84, 0.8), Color(0.45, 0.28, 0.16))
 				_dress_box(Vector3(3.6 + i * 2.6, 0.90, -3.4), Vector3(1.7, 0.1, 1.0), Color(0.95, 0.92, 0.85))
 				_dress_box(Vector3(3.6 + i * 2.6, 0.55, -4.15), Vector3(1.7, 1.1, 0.35), Color(0.70, 0.20, 0.16))
+				_contact_shadow(Vector3(3.6 + i * 2.6, 0, -3.6), Vector3(2.3, 0, 2.0))
+			# Foreground (round 6: bottom ~35% was blank asphalt): painted
+			# parking bays, a curb strip and planters at the frame edges,
+			# all camera-side but low/at the sides so fighters stay clear.
+			for i in 7:
+				_dress_box(Vector3(-7.5 + i * 2.5, 0.014, 3.3), Vector3(0.10, 0.028, 1.7), Color(0.62, 0.62, 0.60))
+			_dress_box(Vector3(0, 0.05, 4.55), Vector3(19, 0.10, 0.35), Color(0.55, 0.55, 0.58))
+			_dress_box(Vector3(0, 0.105, 4.55), Vector3(19, 0.02, 0.10), Color(0.95, 0.80, 0.30))
+			for px in [-8.3, 8.3]:
+				_dress_box(Vector3(px, 0.32, 1.9), Vector3(1.5, 0.64, 0.9), Color(0.62, 0.45, 0.34))
+				_dress_box(Vector3(px, 0.72, 1.9), Vector3(1.35, 0.28, 0.75), Color(0.25, 0.55, 0.28))
+				_contact_shadow(Vector3(px, 0, 1.9), Vector3(2.0, 0, 1.4))
 		"DigitalWarehouse":
 			for i in 5:  # crate stacks
 				var cx := -6.4 + i * 3.2
@@ -1035,6 +1087,19 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 		"anim_key": "", "ground_target": 0.0, "ground_cur": 0.0,
 		"guard": guard, "base_scale": _fighter_scale(id), "crouching": false,
 		"dodge_vx": 0.0, "guard_strain": 0.0}
+	# Blob contact shadow (round 6): grounds the fighter on flat floors
+	# where the sun shadow is faint/off-frame. Counteracts root height in
+	# _process so it stays on the floor while jumping.
+	var blob := MeshInstance3D.new(); var bcm := CylinderMesh.new()
+	bcm.top_radius = 0.58; bcm.bottom_radius = 0.58; bcm.height = 0.02
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.02, 0.02, 0.04, 0.40)
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bcm.material = bmat; blob.mesh = bcm
+	blob.position = Vector3(0, 0.02, 0); blob.set_meta("contact_shadow", true)
+	root.add_child(blob)
+	f["blob_shadow"] = blob
 	_apply_visual_tint(f)
 	if id == "Chronos": _filter_shards(f)
 	_add_accessory(f)
@@ -1044,6 +1109,117 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	f.ground_cur = f.ground_target  # spawn already grounded, no slide-in
 	f.model.position.y = f.ground_cur
 	return f
+
+const SKIN_SHADER := """
+shader_type spatial;
+render_mode diffuse_lambert, specular_schlick_ggx, cull_disabled;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform float has_normal = 0.0;
+uniform vec4 albedo_col : source_color = vec4(1.0);
+uniform float roughness_v = 0.85;
+uniform vec3 skin_base = vec3(0.46, 0.21, 0.085);
+uniform int skin_mode = 0;
+varying float skin_w;
+void vertex() {
+	// Skin factor baked into vertex color by _apply_skin_shader from the
+	// mesh bone weights (BONE_INDICES in-shader proved unreliable here:
+	// Gina's whole gi recolored black in the round-6 screenshot).
+	skin_w = COLOR.a;  // rgb stays white so vertex color cannot tint albedo
+}
+void fragment() {
+	if (!FRONT_FACING) NORMAL = -NORMAL;  // double-sided GLBs: back faces lit black otherwise (Gina gi)
+	vec4 tex = texture(albedo_tex, UV);
+	vec3 col = tex.rgb * albedo_col.rgb;
+	float lum = dot(col, vec3(0.299, 0.587, 0.114));
+	bool gate = false;
+	if (skin_mode == 0) gate = lum > 0.40 && col.r > col.b + 0.08 && col.r >= col.g - 0.04;
+	else if (skin_mode == 1) gate = lum > 0.22 && col.r > col.b + 0.16 && col.g > col.b + 0.05;
+	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07;
+	if (skin_w > 0.45 && gate) {
+		col = mix(col, skin_base * clamp(lum / 0.78, 0.55, 1.18), 0.92);
+	}
+	ALBEDO = col;
+	ROUGHNESS = roughness_v;
+	METALLIC = 0.0;
+}
+"""
+func _apply_skin_shader(f: Dictionary) -> void:
+	var want: Array = []
+	var mode := 0
+	var face_y := 1.52
+	match f.id:
+		"Erica":
+			want = ["Head", "Neck", "ForeArm", "Hand", "UpLeg", "Leg"]; mode = 2; face_y = 1.78
+		"EricaCombat":
+			want = ["Head", "Neck", "ForeArm", "Hand", "UpLeg", "Leg"]; mode = 2
+		"Gina", "GinaPurple":
+			want = ["Head", "Neck", "ForeArm", "Hand"]; mode = 0
+		"Thema":
+			want = ["Head", "Neck", "Arm", "ForeArm", "Hand"]; mode = 1
+	var stack: Array = [f.model]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children(): stack.append(c)
+		if not (n is MeshInstance3D): continue
+		var mi := n as MeshInstance3D
+		if not mi.mesh or not mi.skin: continue
+		# Skin bind index -> is-skin-bone / is-head, by bind bone name.
+		var bind_skin: Array = []
+		var bind_head: Array = []
+		for bi in mi.skin.get_bind_count():
+			var bn := mi.skin.get_bind_name(bi)
+			var is_skin := false
+			if not ("Ponytail" in bn or "Toe" in bn or "Shoulder" in bn):
+				for w in want:
+					if bn.ends_with(w) or (w == "Hand" and "Hand" in bn):
+						is_skin = true
+						break
+			bind_skin.append(is_skin)
+			bind_head.append(bn.ends_with("Head"))
+		var out_mesh := ArrayMesh.new()
+		var changed := false
+		for si in mi.mesh.get_surface_count():
+			var arrays := mi.mesh.surface_get_arrays(si)
+			var m: Material = mi.get_surface_override_material(si)
+			if m == null: m = mi.mesh.surface_get_material(si)
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var bones_arr: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			var gets_shader: bool = m is StandardMaterial3D and (m as StandardMaterial3D).albedo_texture \
+					and not ("Blade" in (m as StandardMaterial3D).resource_name)
+			if gets_shader and bones_arr.size() == verts.size() * 4 and weights.size() == verts.size() * 4:
+				var colors := PackedColorArray()
+				colors.resize(verts.size())
+				for vi in verts.size():
+					var sw := 0.0
+					var hw := 0.0
+					for k in 4:
+						var bi: int = bones_arr[vi * 4 + k]
+						if bi >= 0 and bi < bind_skin.size():
+							if bind_skin[bi]: sw += weights[vi * 4 + k]
+							if bind_head[bi]: hw += weights[vi * 4 + k]
+					# Face only on head bone: fringe/hair above brow or
+					# behind face plane keeps its color (Gina stays blonde).
+					if hw > 0.45 and (verts[vi].y > face_y or verts[vi].z < 0.02):
+						sw = 0.0
+					colors[vi] = Color(1, 1, 1, sw)
+				arrays[Mesh.ARRAY_COLOR] = colors
+				changed = true
+			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			if gets_shader:
+				var std := m as StandardMaterial3D
+				var sh := Shader.new(); sh.code = SKIN_SHADER
+				var sm := ShaderMaterial.new(); sm.shader = sh
+				sm.set_shader_parameter("albedo_tex", std.albedo_texture)
+				sm.set_shader_parameter("albedo_col", std.albedo_color)
+				sm.set_shader_parameter("roughness_v", std.roughness)
+				sm.set_shader_parameter("skin_mode", mode)
+				out_mesh.surface_set_material(si, sm)
+			elif m:
+				out_mesh.surface_set_material(si, m)
+		if changed:
+			mi.mesh = out_mesh
 
 func _apply_visual_tint(f: Dictionary) -> void:
 	# Material fixes verified by render: Erica warm/golden-brown read
@@ -1056,9 +1232,16 @@ func _apply_visual_tint(f: Dictionary) -> void:
 	# repaint (Erica legs / Thema face+arms / Simon strap, round 3), so
 	# no whole-model tint may touch outfit/katana/armor any more.
 	# ThemaBase is a normal girl (yellow shirt) — she was tinted gold.
+	# Round 6: Erica/Gina/Thema skin via bone-weighted shader (below).
+	# Texture repaint was tried first and rejected by screenshot: UV
+	# islands overlap (Gina's gi went black), and Erica's white legs are
+	# near-white texels no color gate can separate from lace. Per-vertex
+	# bone weights are exact: only skin-bone vertices recolor, outfit /
+	# hair / armor / gi vertices never do. No whole-model tint/metallic.
+	if f.id in ["Erica", "EricaCombat", "Gina", "GinaPurple", "Thema"]:
+		_apply_skin_shader(f)
+		return
 	match f.id:
-		"Gina": tint = Color(1.05, 0.87, 0.70)  # warm-brown face/hair (was platinum-pale); gi stays warm white
-		"Thema": tint = Color(1.06, 0.96, 0.80); metallic = 0.38; rough = 0.42  # gold armor sheen, brown face/arms kept
 		"MaliceKing": tint = Color(1.25, 1.12, 1.35)
 		"Simon": tint = Color(1.02, 1.08, 1.22)  # blue-grey gorilla
 		"Milky": tint = Color(1.22, 0.90, 0.66)  # warm brown monkey
@@ -1398,6 +1581,11 @@ func _process(delta: float) -> void:
 				and f.anim.current_animation == "Block" \
 				and f.anim.current_animation_position > f.anim.get_animation("Block").length * 0.45:
 			f.anim.seek(f.anim.get_animation("Block").length * 0.30, true)
+		if is_instance_valid(f.get("blob_shadow")):
+			var blob: MeshInstance3D = f.blob_shadow
+			blob.position.y = -f.root.position.y + 0.02
+			var bs := clampf(1.0 - f.root.position.y * 0.16, 0.45, 1.0)
+			blob.scale = Vector3(bs, 1.0, bs)
 		var target: float = float(f.get("ground_target", 0.0))
 		var cur: float = float(f.get("ground_cur", target))
 		if not is_equal_approx(cur, target):
@@ -1604,7 +1792,13 @@ func _build_hud() -> void:
 	hud.cpu_name.size = Vector2(420, 30)
 	hud.cpu_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.timer = _label(layer, Vector2(612, 10), 44, "99")
-	hud.rounds = _label(layer, Vector2(290, 110), 20, "")
+	# Round 6: rounds line sat exactly on the Burger Bell roofline/sign.
+	# Dark pill under the timer, clear of arena rooflines.
+	var rounds_bg := ColorRect.new()
+	rounds_bg.position = Vector2(390, 56); rounds_bg.size = Vector2(500, 30)
+	rounds_bg.color = Color(0.02, 0.02, 0.06, 0.62); layer.add_child(rounds_bg)
+	hud.rounds_bg = rounds_bg
+	hud.rounds = _label(layer, Vector2(290, 58), 20, "")
 	hud.rounds.size = Vector2(700, 26)
 	hud.rounds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.center = _label(layer, Vector2(0, 250), 56, "")
@@ -1679,7 +1873,11 @@ func _build_hud() -> void:
 	for l in [hud.p1_name, hud.cpu_name, hud.timer, hud.rounds, hud.combo, hud.move]:
 		l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 		l.add_theme_constant_override("outline_size", 8)
-	hud.help = _label(layer, Vector2(20, 642), 14,
+	var help_bg := ColorRect.new()
+	help_bg.position = Vector2(0, 664); help_bg.size = Vector2(1280, 56)
+	help_bg.color = Color(0.02, 0.02, 0.06, 0.55); layer.add_child(help_bg)
+	hud.help_bg = help_bg
+	hud.help = _label(layer, Vector2(20, 668), 14,
 		"A/D move  Shift run  Space jump  J combo  K heavy  B block  C dodge  S crouch  F throw  L special  U ult\nP pause  N music  T speech  H status  V arena  R restart  Esc  |  Pad: Start/Back  |  2P: arrows + , . /")
 	_set_touch_visible(DisplayServer.is_touchscreen_available() and not test_mode and not demo_mode)
 	hud.help.size = Vector2(1240, 40)
@@ -1692,6 +1890,7 @@ func _set_touch_visible(v: bool) -> void:
 	if hud.has("touch_btns"):
 		for b in hud.touch_btns.values(): b.visible = v
 	if hud.has("help"): hud.help.visible = not v  # touch set replaces the help line
+	if hud.has("help_bg"): hud.help_bg.visible = not v
 func _advance_match() -> void:
 	# Enter / pad A / NEXT button: next rival on a story win,
 	# otherwise a rematch. Works from any input device.
@@ -1797,7 +1996,8 @@ func _portrait_path(id: String) -> String:
 func _build_select() -> void:
 	select_layer = CanvasLayer.new(); select_layer.layer = 2; add_child(select_layer)
 	var bg := ColorRect.new(); bg.size = Vector2(1280, 720)
-	bg.color = Color(0.05, 0.06, 0.1, 0.97); select_layer.add_child(bg)
+	bg.color = Color(0.05, 0.06, 0.1, 1.0); select_layer.add_child(bg)  # opaque: arena behind bled through (round 6)
+	bg.set_meta("select_bg", true)
 	var title := _label(select_layer, Vector2(0, 0), 40, "DIGITAL DELTA")
 	title.size = Vector2(1280, 46)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1823,7 +2023,7 @@ func _build_select() -> void:
 	for py in [110, 294]:
 		var panel := ColorRect.new()
 		panel.position = Vector2(561, py); panel.size = Vector2(158, 158)
-		panel.color = Color(0.10, 0.13, 0.17)
+		panel.color = Color(0.88, 0.90, 0.93)  # one light panel both sides (portraits share light bg; black vs white mismatched)
 		select_layer.add_child(panel)
 	sel_portrait_p1 = TextureRect.new()
 	sel_portrait_p1.position = Vector2(565, 114); sel_portrait_p1.size = Vector2(150, 150)
@@ -1862,7 +2062,7 @@ func _build_select() -> void:
 		"Courtyard", "Dojo", "Mali Cavern", "Eclipse", "Briefing"]
 	for i in ARENAS.size():
 		var ab := Button.new(); ab.text = arena_short[i]
-		ab.position = Vector2(30 + (i % 5) * 248, 580 + (i / 5) * 38); ab.size = Vector2(240, 36)
+		ab.position = Vector2(30 + (i % 5) * 248, 574 + (i / 5) * 38); ab.size = Vector2(240, 36)
 		ab.add_theme_font_size_override("font_size", 16)
 		var idx := i
 		ab.pressed.connect(func() -> void: sel_arena = idx; _preload_matchup(); _sfx_named("ui_pick_arena", -9.0); _refresh_select(); _speak("Arena " + ARENAS[idx][1]))
@@ -1871,15 +2071,15 @@ func _build_select() -> void:
 	for spec in [["2P: OFF", 230, "2p"], ["SPEECH", 430, "speech"],
 			["HELP", 630, "help"], ["MUTE", 830, "mute"], ["TOUCH: AUTO", 1030, "touch"]]:
 		var ub := Button.new(); ub.text = spec[0]
-		ub.position = Vector2(spec[1] - 80, 656); ub.size = Vector2(190, 42)
+		ub.position = Vector2(spec[1] - 80, 648); ub.size = Vector2(190, 40)
 		ub.add_theme_font_size_override("font_size", 17)
 		var act: String = spec[2]
 		ub.pressed.connect(func() -> void: _select_util(act))
 		select_layer.add_child(ub); sel_util_btns[act] = ub
 		_style_button(ub, Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
-	var hint := _label(select_layer, Vector2(0, 698), 13,
+	var hint := _label(select_layer, Vector2(0, 692), 13,
 		"Q/E fighter  Z/X opponent  [ ] arena  Enter start  T speech  H help  |  Pad: dpad pick, LB/RB arena, A start")
-	hint.size = Vector2(1280, 20)
+	hint.size = Vector2(1280, 20); hint.set_meta("select_hint", true)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# Screen-reader / keyboard: every select button speaks on focus.
 	# No initial grab_focus: it spoke "START FIGHT" at boot unprompted.
@@ -3976,11 +4176,25 @@ func _run_tests() -> void:
 	_check("advance rematches in versus", not match_over and p1_rounds == 0)
 	# --- round-5 playtest regressions ---
 	_build_arena(4)
-	var burger_hidden := false
+	var burger_glb_present := false
+	var menu_labels := 0
+	var contact_shadows := 0
 	for c in arena_root.get_children():
-		if c.has_meta("burger_glb_hidden"): burger_hidden = not c.visible
-	_check("burger glb shard hidden", burger_hidden)
+		if c.has_meta("burger_glb_hidden"): burger_glb_present = true
+		if c.has_meta("dress_label"): menu_labels += 1
+		if c.has_meta("contact_shadow"): contact_shadows += 1
+	_check("burger glb not loaded/shipped", not burger_glb_present)
+	_check("burger menu boards labelled", menu_labels >= 12)
+	_check("burger contact shadows", contact_shadows >= 6)
 	_check("burger facade solid", arena_root.get_child_count() > 40)
+	_check("rounds pill above roofline", hud.rounds.position.y < 100.0)
+	var sel_bg_opaque := false
+	var hint_fits := false
+	for c in select_layer.get_children():
+		if c.has_meta("select_bg"): sel_bg_opaque = (c as ColorRect).color.a >= 0.999
+		if c.has_meta("select_hint"): hint_fits = c.position.y + c.size.y <= 720.0
+	_check("select bg opaque", sel_bg_opaque)
+	_check("select hint fits", hint_fits)
 	var floor_front := 0.0
 	for c in arena_root.get_children():
 		if c.has_meta("floor_front_z"): floor_front = float(c.get_meta("floor_front_z"))
@@ -3991,17 +4205,18 @@ func _run_tests() -> void:
 	_start_fight()
 	await get_tree().create_timer(0.3).timeout
 	_check("gina gladius short", float(p1.get("gladius_world_len", 9.0)) < 0.70)
-	var gina_tinted := false
-	var stack2: Array = [p1.model]
-	while not stack2.is_empty():
-		var n2: Node = stack2.pop_back()
-		for c2 in n2.get_children(): stack2.append(c2)
-		if n2 is MeshInstance3D:
-			var m2: Material = (n2 as MeshInstance3D).get_surface_override_material(0)
-			if m2 is StandardMaterial3D and (m2 as StandardMaterial3D).albedo_color.b < 0.85:
-				gina_tinted = true
-	_check("gina warm tint applied", gina_tinted)
-	_check("thema gold sheen", cpu.id == "Thema")
+	# Round 6: skin baked into textures; no whole-model tint on Gina/Thema
+	# (gi stays white, Thema face/arms stay brown, armor stays gold).
+	var skin_shader := 0
+	for f2 in [p1, cpu]:
+		var stack2: Array = [f2.model]
+		while not stack2.is_empty():
+			var n2: Node = stack2.pop_back()
+			for c2 in n2.get_children(): stack2.append(c2)
+			if n2 is MeshInstance3D and (n2 as MeshInstance3D).mesh and (n2 as MeshInstance3D).mesh.surface_get_material(0) is ShaderMaterial:
+				skin_shader += 1
+	_check("gina/thema bone-skin shader", skin_shader >= 2)
+	_check("fighter blob shadows", is_instance_valid(p1.get("blob_shadow")) and is_instance_valid(cpu.get("blob_shadow")))
 	_back_to_select()
 	_check("select subtitle clean", mode == "select")
 	print("PORT_TEST DONE failures=", test_failures)

@@ -25,7 +25,8 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: godot --headless --path . -- --test   (187 PASS / 0 FAIL, 2026-12-28 round 5)
+Test: godot --headless --path . -- --test   (192 PASS / 0 FAIL, 2026-12-28 round 6)
+Round 6 (2026-12-28): versioned immutable web deploy (web/v-<hash>/, 1y cache + service worker; repeat visits no longer re-download ~125MB), hidden BurgerBell GLB excluded from web pack, Erica/Gina warm/golden-brown + Thema brown face/arms via bone-weighted skin shader (gi/dress/gold armor untouched), Burger menu boards labelled on posts + contact shadows + foreground parking bays, select opaque bg/hint fit, rounds pill off roofline, help backing. Live pck sha256 4d9e71ad, version v-17161e825c8d.
 Animation timing (2026-12-28): one-shot clips (~3 s Meshy, Erica combo
 6.93 s) play a windowed strike portion at capped speed (3.4x, seek past
 wind-up) inside snappy locks (light 0.45-0.68 s); repeated clips
