@@ -25,10 +25,36 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: xvfb-run -a godot --path . -- --test   (round 12, 2026-12-29: see fix-round12 log)
+Test: xvfb-run -a godot --path . -- --test   (round 13, 2026-12-30: see below)
 Do NOT use --headless for the suite: round-9 pixel checks read the
 viewport image, which the headless dummy driver never renders (black/
 empty frame = false failures). xvfb gives a real GL framebuffer.
+Round 13 (2026-12-30, Gabriel loop thirteenth fix): Cronos wireframe
+cage FIXED in the mesh, no regen/credits — the cage was flat hologram
+panel shells (head/shoulder/hip) plus the runtime shard filter
+punching holes in them; panels removed from Chronos.glb by shell
+analysis (50,000 -> 40,187 tris), weights smoothed, runtime filter
+deleted, material solid silver (metallic 0.15). Erica hair mass warm
+brown all over (side/back hair past the head bone lifted), face/grip
+evidence close-ups in fix-round13 folder (hands v53 still unpromoted).
+Gina blonde hair forced (was white/grey + black ponytail), warm-brown
+skin base, belt band narrowed; Jeremy boombox smaller/lower, clear of
+his face. HUD DATA label on a dark pill clear of bar/name, 30/100
+ticks labelled (68 tick gone); Burger Bell menu lines all inside the
+boards. Touch clusters translucent (fighters read through corners),
+utility row below HUD names, targets/multitouch unchanged. Arena
+renamed Mali Cavern -> Malice Cavern everywhere user-visible (Mali =
+dark-data foes, short for malice, not a place; internal id MaliCavern
+stable for saves/assets). Tautology tests replaced with real
+assertions (Gina shader mode, key-edge consumption). First load:
+brotli wire for pck/wasm/js (measured ~2.4MB under gzip9); per-fighter
+pack splitting still deferred — feasible route is --export-pack per
+fighter/arena + HTTPRequest + load_resource_pack with user:// cache
+and spoken progress, a loader rewrite that needs its own round with
+offline/SW regression tests; repeat visits stay SW-cached. Headers:
+versioned immutable 1y, html/sw no-cache, charset content types;
+X-Content-Type-Options/CSP cannot be set per-object on R2 (needs a
+Worker/transform rule on a custom domain, r2.dev has none).
 Round 12 (2026-12-29, Gabriel loop twelfth fix): canon corrections —
 Gina BLACK gi base (bone-weighted shader mode 3: non-skin/non-head
 pale cloth darkened to black, white belt band kept; GinaPurple
@@ -239,7 +265,7 @@ plain whole numbers, legacy block/hit/special SFX wired, SFX pool
 Visual: camera closer/lower + floor-foreground clip (bottom slab),
 solid set dressing in all 10 arenas (Burger counter/menus/stools,
 Warehouse crates/shelves/data strips, Classroom solid desks +
-blackboard, crystals/pillars/hedges/benches/planters), Mali floor
+blackboard, crystals/pillars/hedges/benches/planters), Malice Cavern floor
 exposure pulled down, Erica/EricaCombat portrait legs repainted warm
 golden brown, Gina white gi (SUPERSEDED round 12: canon is BLACK gi base / purple data, Gabriel Dec 29 book line 135),
 Erica face yaw further toward camera, Simon bigger + upright idle

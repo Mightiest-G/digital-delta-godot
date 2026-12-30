@@ -1,6 +1,6 @@
 # Asset manifest (not in repo)
 
-Binary assets are excluded from this code-only repo. Expected layout under `assets/` (regenerated 2026-12-28 round 5; Simon staff removed — Simon is a fist fighter; portraits share one light background (Erica sparkle removed, Simon tail removed, MaliceKing standing); Erica legs warm golden brown, Gina BLACK gi base / purple data (canon Dec 29; portraits Gina/Chronos/Simon/Erica cropped from corrected consistency sheets round 12); web export excludes duplicate external textures and GLB imports disable LOD/shadow meshes). Download per R2 manifest.json, then import once (`godot --headless --import --path .`) to regenerate .import files.
+Binary assets are excluded from this code-only repo. Expected layout under `assets/` (regenerated 2026-12-28 round 5; Simon staff removed — Simon is a fist fighter; portraits share one light background (Erica sparkle removed, Simon tail removed, MaliceKing standing); Erica legs warm golden brown, Gina BLACK gi base / purple data (canon Dec 29; portraits Gina/Chronos/Simon/Erica cropped from corrected consistency sheets round 12; Chronos.glb hologram panel shells removed + weights smoothed round 13, cage fixed); web export excludes duplicate external textures and GLB imports disable LOD/shadow meshes). Download per R2 manifest.json, then import once (`godot --headless --import --path .`) to regenerate .import files.
 
 | Path | Bytes |
 |---|---:|
@@ -428,7 +428,7 @@ Binary assets are excluded from this code-only repo. Expected layout under `asse
 | assets/port/arenas/SuburbanStreet.glb.import | 1230 |
 | assets/port/arenas/SuburbanStreet_SuburbanStreet_BaseColor.jpg | 227996 |
 | assets/port/arenas/SuburbanStreet_SuburbanStreet_BaseColor.jpg.import | 1573 |
-| assets/port/fighters/Chronos.glb | 4642344 |
+| assets/port/fighters/Chronos.glb | 4627536 |
 | assets/port/fighters/Chronos.glb.import | 1211 |
 | assets/port/fighters/Chronos_Chronos_BaseColor.jpg | 265347 |
 | assets/port/fighters/Chronos_Chronos_BaseColor.jpg.import | 1438 |

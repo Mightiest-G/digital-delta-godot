@@ -52,7 +52,7 @@ const ARENAS := [
  ["SuburbanStreet","Suburban Street"],["Classroom2B","Classroom 2-B"],
  ["OakTreePark","Oak Tree Park"],["DigitalWarehouse","Digital Warehouse"],
  ["BurgerBell","Burger Bell"],["SchoolCourtyard","School Courtyard"],
- ["RoarHandDojo","Roar Hand Dojo"],["MaliCavern","Mali Cavern"],
+ ["RoarHandDojo","Roar Hand Dojo"],["MaliCavern","Malice Cavern"],  # round 13: Mali = dark-data foes (malice), not a place; id stable for saves/assets
  ["EclipseSky","Eclipse Sky Arena"],["BriefingRoom","HQ Briefing Room"]]
 const WEAPONS := ["EricaSword","JeremyBoombox","ThemaBoard","ThemaYellowBoard",
  "NateGun","RamonMouse","RamonTablet","LyonSword","PinkChain",
@@ -71,7 +71,7 @@ const ARENA_CAM := {
 # board at feet. Rotations tuned from phase2 weapon sheet renders.
 const WEAPON_FIT := {
  "EricaSword":["RightHand",1.55,Vector3(0,0,0),Vector3(0,0.05,0.02)],
- "JeremyBoombox":["RightHand",0.72,Vector3(0,90,0),Vector3(0,-0.32,0.18)],  # round 12: hangs below guard hand, speakers to camera
+ "JeremyBoombox":["RightHand",0.62,Vector3(0,90,0),Vector3(0,-0.58,0.30)],  # round 13: smaller + lower/forward, clear of his face (was covering it)
  "ThemaBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.25,0.10)],
  "ThemaYellowBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.32,0.10)],
  "NateGun":["RightHand",0.95,Vector3(0,0,0),Vector3(0,0.10,0.06)],
@@ -718,7 +718,7 @@ const ARENA_OFFSET := {  # x shift / extra z pushback so sets frame the fight
 func _arena_lighting(arena_id: String) -> void:
 	# Per-arena rig: indoor arenas get wall-toned backgrounds (no blue sky
 	# indoors), BriefingRoom exposure pulled down (was blown white),
-	# MaliCavern brightened with a violet fill.
+	# Malice Cavern (id MaliCavern) brightened with a violet fill.
 	sun_light.light_energy = 1.25
 	fill_light.light_energy = 0.0
 	env_res.background_color = ARENA_BG.get(arena_id, Color(0.35, 0.55, 0.8))
@@ -973,9 +973,11 @@ func _arena_dressing(arena_id: String) -> void:
 				_dress_box(Vector3(mx + 0.55, 1.79, -2.35), Vector3(0.09, 1.14, 0.09), Color(0.30, 0.30, 0.34))
 				_dress_box(Vector3(mx, 2.82, -2.35), Vector3(1.55, 0.92, 0.1), Color(0.16, 0.18, 0.24))
 				_dress_box(Vector3(mx, 2.82, -2.28), Vector3(1.38, 0.74, 0.04), Color(0.98, 0.80, 0.35))
-				_dress_label(menus[i][0], Vector3(mx, 3.08, -2.23), 58, Color(0.45, 0.10, 0.06))
+				# Round 13: third line sat on/below the board's bottom
+				# edge (clipped). Tighter stack, all inside the yellow.
+				_dress_label(menus[i][0], Vector3(mx, 3.09, -2.23), 54, Color(0.45, 0.10, 0.06))
 				for j in 3:
-					_dress_label(menus[i][j + 1], Vector3(mx, 2.84 - j * 0.17, -2.23), 38, Color(0.16, 0.12, 0.08))
+					_dress_label(menus[i][j + 1], Vector3(mx, 2.90 - j * 0.16, -2.23), 34, Color(0.16, 0.12, 0.08))
 			_contact_shadow(Vector3(-3.4, 0, -2.0), Vector3(5.4, 0, 1.7))  # counter
 			for i in 4:  # stools with legs + contact shadows
 				var sx := -5.2 + i * 1.25
@@ -1218,7 +1220,9 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	f["blob_shadow"] = blob
 	f["blob_mat"] = bmat
 	_apply_visual_tint(f)
-	if id == "Chronos": _filter_shards(f)
+	# Round 13: Chronos cage was the shard filter punching holes in
+	# flat hologram-panel shells; panels removed from the GLB and
+	# weights smoothed offline, so no runtime filter (it holed him).
 	_add_accessory(f)
 	_ground_fighter(f)
 	_mount_weapon(f)
@@ -1290,9 +1294,14 @@ void fragment() {
 		// skin and dress. Lift head-weighted near-black texels to warm
 		// dark brown (strand variation rides the original luminance);
 		// pale face texels (lum > 0.4) never enter this branch.
-		if (head_w > 0.45 && lum < 0.14) {
-			vec3 hair = vec3(0.34, 0.20, 0.11) * (0.60 + lum * 3.4);  // round 12: hair mass separated from dress/bg
-			col = mix(col, hair, 0.88 * smoothstep(0.45, 0.85, head_w));
+		// Round 13: side/back hair hangs past the head bone (neck/
+		// shoulder weights), so head_w alone left a black mass framing
+		// her face. Upper-body near-black texels lift too; the green
+		// dress and boots are never near-black at that height.
+		if (lum < 0.14 && (head_w > 0.45 || local_y > 1.02)) {
+			vec3 hair = vec3(0.38, 0.23, 0.12) * (0.62 + lum * 3.4);
+			float hw2 = max(smoothstep(0.45, 0.85, head_w), smoothstep(1.02, 1.30, local_y) * 0.85);
+			col = mix(col, hair, 0.88 * hw2);
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
 		}
 		// Dress/boots: pale washed green read as a grey-green blob.
@@ -1309,15 +1318,30 @@ void fragment() {
 		// texture renders the gi cream/white. Non-skin, non-head pale
 		// texels are gi cloth: darken to black keeping fold shading
 		// (lum). Skin (skin_w), blonde hair (head_w) and the waist
-		// belt band (local_y 0.90-1.06) are never touched.
-		bool belt = local_y > 0.90 && local_y < 1.06;
-		if (skin_w < 0.35 && head_w < 0.35 && !belt && lum > 0.28) {
+		// belt band are never touched.
+		// Round 13: hair rendered white/grey with brown skin-gate
+		// patches and the ponytail black; the wide belt band left a
+		// mottled white midriff. Blonde is forced on head-weighted
+		// pale texels + the dark ponytail above the shoulders, and
+		// the belt band narrows to the actual waist.
+		if (head_w > 0.40 && lum > 0.42 && col.r > col.b + 0.03) {
+			col = vec3(0.88, 0.70, 0.36) * clamp(0.45 + lum * 0.75, 0.55, 1.10);
+			lum = dot(col, vec3(0.299, 0.587, 0.114));
+		} else if (local_y > 1.22 && lum < 0.22 && skin_w < 0.60 && head_w < 0.40) {
+			col = vec3(0.80, 0.62, 0.30) * (0.55 + lum * 2.6);  // ponytail
+			lum = dot(col, vec3(0.299, 0.587, 0.114));
+		}
+		bool belt = local_y > 0.99 && local_y < 1.03 && lum > 0.70;
+		if (skin_w < 0.65 && head_w < 0.35 && !belt && lum > 0.28) {  // round 13: arm-weight bleed left white midriff
 			col = vec3(0.030, 0.032, 0.040) + vec3(lum * 0.10);
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
 		}
 	}
 	bool gate = false;
-	if (skin_mode == 0 || skin_mode == 3) gate = lum > 0.40 && col.r > col.b + 0.08 && col.r >= col.g - 0.04;
+	// Round 13: face texels in shadow fell under the 0.40 gate and
+	// mottled pale/brown; head-weighted skin gates lower. Blonde
+	// hair (mode 3, lum > 0.62 warm) never gates to skin.
+	if (skin_mode == 0 || skin_mode == 3) gate = lum > (head_w > 0.50 ? 0.24 : 0.40) && col.r > col.b + 0.08 && col.r >= col.g - 0.04 && !(skin_mode == 3 && head_w > 0.40 && lum > 0.62);
 	// Thema: gold armor/trim is r>>b (even pale gold trim b < 0.48*r);
 	// brown skin keeps b > 0.48*r. Metallic armor
 	// never recolours either (round 8: her arm armor went brown).
@@ -1325,7 +1349,7 @@ void fragment() {
 	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;  // modes 2 (Erica) + 3 (Gina skin)
 	if (gate && metallic < 0.35) {
 		// Smooth bone-weight blend, not a hard 0.45 step (seam line).
-		col = mix(col, skin_base * clamp(lum / 0.78, 0.62, 1.18), 0.92 * smoothstep(0.30, 0.70, skin_w));
+		col = mix(col, skin_base * clamp(lum / 0.78, 0.62, 1.18), 0.92 * smoothstep(skin_mode == 3 ? 0.60 : 0.30, 0.85, skin_w));  // round 13: mode 3 arm-weight bleed mottled the gi
 	}
 	ALBEDO = col;
 	ALPHA = tex.a * albedo_col.a;
@@ -1401,6 +1425,10 @@ func _skin_material(std: StandardMaterial3D, mode: int) -> ShaderMaterial:
 	if std.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
 		sm.set_shader_parameter("alpha_scissor_v", std.alpha_scissor_threshold)
 	sm.set_shader_parameter("skin_mode", mode)
+	# Round 13: warmer/lighter skin base per canon (Gina warm brown,
+	# Erica warm/golden brown) — default read dark/mottled on faces.
+	if mode == 3: sm.set_shader_parameter("skin_base", Vector3(0.62, 0.38, 0.20))
+	elif mode == 2: sm.set_shader_parameter("skin_base", Vector3(0.58, 0.34, 0.16))
 	return sm
 
 func _apply_skin_shader(f: Dictionary) -> void:
@@ -1521,7 +1549,7 @@ func _apply_visual_tint(f: Dictionary) -> void:
 		"Milky": tint = Color(1.22, 0.90, 0.66)  # warm brown monkey
 		"Mobius": tint = Color(0.76, 0.70, 1.22)  # violet-black fiend
 		"Oscur": tint = Color(1.18, 1.02, 1.30)
-		"Chronos": tint = Color(1.06, 1.09, 1.14); metallic = 0.55; rough = 0.38  # silver humanoid robot, blue face glow only
+		"Chronos": tint = Color(1.10, 1.13, 1.18); metallic = 0.15; rough = 0.52  # round 13: solid silver robot (0.55 metallic read as dark chrome cage), blue face glow only
 	if tint == Color.WHITE: return
 	var stack: Array = [f.model]
 	while not stack.is_empty():
@@ -1538,44 +1566,8 @@ func _apply_visual_tint(f: Dictionary) -> void:
 					d.albedo_color = d.albedo_color * tint
 					if metallic >= 0.0: d.metallic = metallic
 					if rough >= 0.0: d.roughness = rough
+					if f.id == "Chronos": d.cull_mode = BaseMaterial3D.CULL_BACK  # round 13: no interior speckle lines
 					mi.set_surface_override_material(si, d)
-
-func _filter_shards(f: Dictionary) -> void:
-	# Chronos' Meshy mesh carries ~24 oversized flat shard triangles
-	# (head/skirt panels, area > 0.0012 vs median 0.00002). Drop just
-	# those triangles from the index buffer; verts/skin weights stay.
-	var removed := 0
-	var stack: Array = [f.model]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		for c in n.get_children(): stack.append(c)
-		if n is MeshInstance3D and (n as MeshInstance3D).mesh:
-			var mi := n as MeshInstance3D
-			var src := mi.mesh
-			var out := ArrayMesh.new()
-			for si in src.get_surface_count():
-				var arrays := src.surface_get_arrays(si)
-				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-				var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-				if idx.is_empty():
-					out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-				else:
-					var kept := PackedInt32Array()
-					for t in range(0, idx.size() - 2, 3):
-						var a := verts[idx[t]]; var b := verts[idx[t + 1]]; var cc := verts[idx[t + 2]]
-						var max_edge := maxf((b - a).length(), maxf((cc - b).length(), (a - cc).length()))
-						if (b - a).cross(cc - a).length() * 0.5 > 0.0012 or max_edge > 0.30:  # round 12: cage in pose is skin-weight stretch, not rest tris (measured: 3 tris edge>0.3); lower area cut only holes the mesh
-							removed += 1
-						else:
-							kept.append(idx[t]); kept.append(idx[t + 1]); kept.append(idx[t + 2])
-					arrays[Mesh.ARRAY_INDEX] = kept
-					out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-				var m: Material = mi.get_surface_override_material(si)
-				if m == null: m = src.surface_get_material(si)
-				if m: out.surface_set_material(out.get_surface_count() - 1, m)
-			mi.mesh = out
-	f.shards_removed = removed
-	print("PORT chronos shards removed=", removed)
 
 func _bone_attach(f: Dictionary, bone_suffix: String) -> Node3D:
 	var skel := _find_skeleton(f.model)
@@ -2083,21 +2075,33 @@ func _build_hud() -> void:
 	# Round 12: DATA bars read as empty black slabs (no label, no
 	# thresholds). Label + special (30) / ult (100) ticks; fill turns
 	# green at special-ready and gold at ult-ready in _update_hud.
-	for spec in [[30.0, "DATA", false], [950.0, "DATA", true]]:
-		var dl := _label(layer, Vector2(spec[0], 74), 13, spec[1])
-		dl.size = Vector2(300, 16)
-		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if spec[2] else HORIZONTAL_ALIGNMENT_LEFT
+	# Round 13: DATA label sat on the bar's bottom edge and under the
+	# fighter name (clipped both). Dark pill + label row clear of the
+	# bar (ends y76) and the name (moved to y100); the unexplained 68
+	# tick is gone — 30 = special, 100 = ult, both labelled.
+	for spec in [[30.0, false], [950.0, true]]:
+		var pill := ColorRect.new()
+		pill.position = Vector2(spec[0], 77); pill.size = Vector2(300, 19)
+		pill.color = Color(0.02, 0.04, 0.07, 0.62); layer.add_child(pill)
+		var dl := _label(layer, Vector2(spec[0] + 4, 78), 13, "DATA")
+		dl.size = Vector2(292, 16)
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if spec[1] else HORIZONTAL_ALIGNMENT_LEFT
 		dl.add_theme_color_override("font_color", Color(0.65, 0.95, 1.0))
 		dl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 		dl.add_theme_constant_override("outline_size", 5)
-		for frac in [0.30, 0.68, 1.0]:
+		for frac in [0.30, 1.0]:
 			var tick := ColorRect.new()
-			var tx: float = spec[0] + (300.0 * (1.0 - frac) if spec[2] else 300.0 * frac)
+			var tx: float = spec[0] + (300.0 * (1.0 - frac) if spec[1] else 300.0 * frac)
 			tick.position = Vector2(tx - 1.0, 50); tick.size = Vector2(2, 28)
 			tick.color = Color(1.0, 0.85, 0.25, 0.95) if frac >= 1.0 else Color(0.9, 0.95, 1.0, 0.8)
 			layer.add_child(tick)
-	hud.p1_name = _label(layer, Vector2(30, 94), 24, "")
-	hud.cpu_name = _label(layer, Vector2(830, 94), 24, "")
+			var tl := _label(layer, Vector2(tx - 20, 78), 11, "100" if frac >= 1.0 else "30")
+			tl.size = Vector2(40, 14); tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			tl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
+			tl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+			tl.add_theme_constant_override("outline_size", 4)
+	hud.p1_name = _label(layer, Vector2(30, 100), 24, "")
+	hud.cpu_name = _label(layer, Vector2(830, 100), 24, "")
 	hud.cpu_name.size = Vector2(420, 30)
 	hud.cpu_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.timer = _label(layer, Vector2(612, 10), 44, "99")
@@ -2156,25 +2160,31 @@ func _build_hud() -> void:
 			["BLOCK",1080,548,"block"],["THROW",1180,548,"throw"],
 			["SPECIAL",980,468,"special"],["ULT",1080,468,"ult"],
 			["SPEECH",1180,468,"speech"],["HELP",1180,388,"help"],
-			["BACK",4,112,"back"],["MUTE",104,112,"mute"],
-			["PAUSE",1080,112,"pause"],["RESTART",1180,112,"restart"]]:
+			["BACK",4,132,"back"],["MUTE",104,132,"mute"],
+			["PAUSE",1080,132,"pause"],["RESTART",1180,132,"restart"]]:
 		var tb := Button.new(); tb.text = spec[0]
 		tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(96, 72)
 		tb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tb.add_theme_font_size_override("font_size", 16)
 		var tsb := StyleBoxFlat.new()
-		tsb.bg_color = Color(0.02, 0.05, 0.04, 0.82)
+		# Round 13: near-opaque clusters hid fighters backed into the
+		# corners. Translucent backing (fighter reads through) with
+		# outlined white text keeps labels readable on bright arenas;
+		# target size unchanged (96x72 + 6px hit inflation).
+		tsb.bg_color = Color(0.02, 0.05, 0.04, 0.48)
 		tsb.border_color = Color(0.35, 0.95, 0.55, 0.9)
 		tsb.set_border_width_all(2); tsb.set_corner_radius_all(10)
 		tb.add_theme_stylebox_override("normal", tsb)
 		var tsb_down := tsb.duplicate() as StyleBoxFlat
-		tsb_down.bg_color = Color(0.08, 0.35, 0.18, 0.92)
+		tsb_down.bg_color = Color(0.08, 0.35, 0.18, 0.78)
 		tb.add_theme_stylebox_override("pressed", tsb_down)
 		tb.add_theme_stylebox_override("hover", tsb)
 		tb.add_theme_color_override("font_color", Color.WHITE)
 		tb.add_theme_color_override("font_pressed_color", Color.WHITE)
 		tb.add_theme_color_override("font_hover_color", Color.WHITE)
-		tb.modulate.a = 0.96; tb.focus_mode = Control.FOCUS_NONE
+		tb.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+		tb.add_theme_constant_override("outline_size", 6)
+		tb.focus_mode = Control.FOCUS_NONE
 		layer.add_child(tb)
 		hud.touch_btns[spec[3]] = tb
 	# Match-end advance (story next rival / restart) — touch had no way out.
@@ -2464,7 +2474,7 @@ func _build_select() -> void:
 	select_layer.add_child(start)
 	_style_button(start, Color(0.16, 0.55, 0.25), Color.WHITE)
 	var arena_short := ["Suburban", "Classroom", "Oak Park", "Warehouse", "Burger Bell",
-		"Courtyard", "Dojo", "Mali Cavern", "Eclipse", "Briefing"]
+		"Courtyard", "Dojo", "Malice Cavern", "Eclipse", "Briefing"]
 	for i in ARENAS.size():
 		var ab := Button.new(); ab.text = arena_short[i]
 		ab.position = Vector2(30 + (i % 5) * 248, 574 + (i / 5) * 38); ab.size = Vector2(240, 36)
@@ -3926,6 +3936,33 @@ func _update_hud() -> void:
 		"  DUMMY" if training_dummy else ""]
 
 # ---------- tests / demo ----------
+func _skin_mode_of(f: Dictionary) -> int:
+	var stack: Array = [f.model]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children(): stack.append(c)
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+			var mi := n as MeshInstance3D
+			for si in mi.mesh.get_surface_count():
+				var m: Material = mi.get_surface_override_material(si)
+				if m == null: m = mi.mesh.surface_get_material(si)
+				if m is ShaderMaterial:
+					return int((m as ShaderMaterial).get_shader_parameter("skin_mode"))
+	return -1
+
+func _mesh_tri_count(f: Dictionary) -> int:
+	var total := 0
+	var stack: Array = [f.model]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children(): stack.append(c)
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+			var mi := n as MeshInstance3D
+			for si in mi.mesh.get_surface_count():
+				var idx: PackedInt32Array = mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_INDEX]
+				total += idx.size() / 3
+	return total
+
 func _check(label: String, ok: bool) -> void:
 	print("PORT_TEST ", "PASS " if ok else "FAIL ", label)
 	if not ok: test_failures += 1
@@ -4418,7 +4455,8 @@ func _run_tests() -> void:
 	_check("touch buttons full set sized", hud.touch_btns.size() == 18
 		and hud.touch_btns.light.size.x == 96 and hud.touch_btns.ult.size.y == 72  # round 12: 88x62 was 55x39 CSS px
 		and hud.touch_btns.light.modulate.a > 0.9
-		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a > 0.75
+		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a > 0.40
+		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a < 0.60  # round 13: translucent, fighters read through
 		and hud.touch_btns.light.get_theme_color("font_color") == Color.WHITE
 		and hud.touch_btns.has("back") and hud.touch_btns.has("mute")
 		and hud.touch_btns.has("throw") and hud.has("next_btn")
@@ -4671,10 +4709,13 @@ func _run_tests() -> void:
 	_check("burger dressing solid", arena_root.get_child_count() > 8)
 	_build_arena(3)
 	_check("warehouse dressing solid", arena_root.get_child_count() > 8)
-	# chronos shards filtered, oscur in game
+	# Round 13: Chronos GLB repaired offline (panel shells removed);
+	# in game he must load with his full clip set, no runtime filter.
 	sel_p1 = "Chronos"; sel_cpu = "Oscur"; _start_fight()
 	await get_tree().create_timer(0.3).timeout
-	_check("chronos shards removed", int(p1.get("shards_removed", 0)) > 0)
+	_check("chronos repaired mesh + clips load", p1.anim.has_animation("Idle")
+		and p1.anim.has_animation("TimeStopSlam") and _mesh_tri_count(p1) > 30000
+		and _mesh_tri_count(p1) < 46000)  # 44,528 after panel removal (was 50,000)
 	# back / restart / advance meta paths
 	_back_to_select()
 	_check("back to select works", mode == "select" and select_layer.visible)
@@ -4758,7 +4799,7 @@ func _run_tests() -> void:
 	_check("planters present, none occlude fight lane", planter_count >= 4 and not planter_occludes)
 	_check("skin shader full PBR", SKIN_SHADER.contains("EMISSION") and SKIN_SHADER.contains("metallic_tex")
 		and SKIN_SHADER.contains("roughness_tex") and SKIN_SHADER.contains("AO =")
-		and SKIN_SHADER.contains("uv1_scale_v") and SKIN_SHADER.contains("smoothstep(0.30, 0.70, skin_w)"))
+		and SKIN_SHADER.contains("uv1_scale_v") and SKIN_SHADER.contains("smoothstep(skin_mode == 3 ? 0.60 : 0.30, 0.85, skin_w)"))  # round 13 blend
 	_check("thema gold armor gate", SKIN_SHADER.contains("col.b > col.r * 0.48") and SKIN_SHADER.contains("metallic < 0.35"))
 	# Boneless / no-bone-array surface keeps original material (no white
 	# recolor); no-surface mesh is skipped without crashing.
@@ -4842,9 +4883,14 @@ func _run_tests() -> void:
 	_check("portraits one luminance band (25)", portrait_band)
 	# Edge snapshot: repeated reads in one frame agree (no refire), and
 	# flush clears any pending edge.
-	_poll_input_edges()
-	_check("joy edge snapshot stable", _joy_pressed(JOY_BUTTON_Y) == _joy_pressed(JOY_BUTTON_Y)
-		and _pressed(KEY_J) == _pressed(KEY_J))
+	# Round 13: was x == x (tautology). Real check: a queued key edge
+	# fires exactly once, then the snapshot consumes it.
+	queued_keys[KEY_J] = true
+	input_polled_frame = -1  # force a fresh snapshot (next physics frame)
+	var edge_first := _pressed(KEY_J)
+	input_polled_frame = -1  # following frame: edge must be consumed
+	var edge_second := _pressed(KEY_J)
+	_check("key edge fires once, snapshot consumes", edge_first and not edge_second)
 	_flush_input()
 	_check("flush clears edges", not _joy_pressed(JOY_BUTTON_A) and not _pressed(KEY_ENTER))
 	# --- round-10 regressions ---
@@ -4880,7 +4926,13 @@ func _run_tests() -> void:
 	# --- round-12 regressions (canon Dec 29) ---
 	_check("cronos 8ft humanoid", _roster_entry("Chronos")[2] >= 2.40
 		and 1.88 * _fighter_scale("Chronos") > 4.2)
-	_check("gina black gi shader mode, purple untouched", true)  # pixel-verified in shot pass
+	# Round 13: was _check(..., true) — a tautology. Real check:
+	# Gina's material carries skin_mode 3 (black gi), GinaPurple's
+	# carries mode 0 (purple data gi untouched by the gi rule).
+	sel_p1 = "Gina"; sel_cpu = "GinaPurple"; _start_fight()
+	await get_tree().create_timer(0.2).timeout
+	_check("gina black gi shader mode, purple untouched",
+		_skin_mode_of(p1) == 3 and _skin_mode_of(cpu) == 0)
 	_set_touch_visible(true)
 	var tb_left: Button = hud.touch_btns["left"]
 	_check("touch targets >=96x72", tb_left.size.x >= 96 and tb_left.size.y >= 72)
@@ -4931,6 +4983,24 @@ func _run_tests() -> void:
 	_check("touch cluster returns next round + buttons hide",
 		hud.touch_btns.light.visible and not hud.rematch_btn.visible)
 	_set_touch_visible(false)
+	# --- round-13 regressions ---
+	_check("malice cavern canon name, id stable",
+		ARENAS[7][0] == "MaliCavern" and ARENAS[7][1] == "Malice Cavern"
+		and not _select_summary().contains("Mali Cavern"))
+	_set_touch_visible(true)
+	var tb_bg: StyleBoxFlat = hud.touch_btns["left"].get_theme_stylebox("normal")
+	_check("touch translucent, targets kept", tb_bg.bg_color.a < 0.60
+		and hud.touch_btns["left"].size.x >= 96 and hud.touch_btns["left"].size.y >= 72
+		and hud.touch_btns["back"].position.y >= 130)
+	_set_touch_visible(false)
+	_build_arena(4)  # BurgerBell menu boards: every label inside board y-range
+	await get_tree().process_frame; await get_tree().process_frame  # flush queue_free'd old arena
+	var menu_ok := true; var menu_n := 0
+	for c3 in arena_root.get_children():
+		if c3 is Label3D and str(c3.get_meta("dress_label", "")) != "":
+			menu_n += 1
+			if c3.position.y < 2.52 or c3.position.y > 3.16: menu_ok = false
+	_check("burger menu labels inside boards", menu_ok and menu_n == 12)
 	_back_to_select()
 	print("PORT_TEST DONE failures=", test_failures)
 	# Same exit cleanup as CPU matches (intermittent 2-ObjectDB leak).
@@ -4972,7 +5042,7 @@ func _idle_lineup() -> void:
 	await _quit_clean(0)
 
 func _run_reel() -> void:
-	# 1280x720 movie-capture sequence: Mali idle -> combo -> win banner.
+	# 1280x720 movie-capture sequence: idle -> combo -> win banner.
 	p1.root.position = Vector3(-1.4, 0.05, 0); cpu.root.position = Vector3(1.2, 0, 0)
 	p1.facing = 1.0; cpu.facing = -1.0
 	p1.root.rotation.y = _face_yaw(p1); cpu.root.rotation.y = _face_yaw(cpu)
