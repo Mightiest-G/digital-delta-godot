@@ -5,7 +5,7 @@ Promoted 2026-12-23 at Gabriel's word from `godot-port/candidate`
 backed up as `godot-digital-delta-fight-prePortPromote-20261223-1144`
 (+ matching .zip). Not published.
 
-Contents: 25-fighter roster, 10 arenas, 12 weapons (Erica skinned energy blade, Gina/GinaPurple procedural gladius, Jeremy boombox, Thema/ThemaBase boards, Nate gun, Ramon mouse+tablet, Lyon sword, Pink chain, Gordan gloves, Malice blade; Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
+Contents: 25-fighter roster, 10 arenas, 11 weapons (Erica skinned energy blade, Gina/GinaPurple procedural gladius, Jeremy boombox, Thema/ThemaBase boards, Nate gun, Ramon mouse+tablet, Lyon sword, Pink chain, Gordan gloves, Malice blade; Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
 Delta Wave special (30 DATA, 3.0s cooldown), per-fighter named ult (100 DATA,
 startup frames, blockable/dodgeable, half refund on whiff), pattern-reading
 AI (block/dodge chance grows per attack seen, dodges/jumps/crouches specials,
@@ -25,10 +25,26 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: xvfb-run -a godot --path . -- --test   (round 13, 2026-12-30: see below)
+Test: xvfb-run -a godot --path . -- --test   (round 14, 2026-12-30: 234 PASS, see below)
 Do NOT use --headless for the suite: round-9 pixel checks read the
 viewport image, which the headless dummy driver never renders (black/
 empty frame = false failures). xvfb gives a real GL framebuffer.
+Round 14 (2026-12-30, Gabriel loop fourteenth fix): Erica face yaw
+-1.08 -> -1.35 (yaw sweep: face/chest + tsuka hand to camera, blade
+clear in combo frames; hands v53 still unpromoted), face-weight shader
+channel so Gina's blonde rule no longer paints her face gold — warm
+brown face, solid white belt, black gi, cuffs are gi cloth; Gina yaw
+-0.75 (idle stance turned her face away), Jeremy yaw 0.55 + boombox
+axis trial (pure -Y hang at waist, speakers to camera, clear of face).
+Touch utility balance: BACK/MUTE/PAUSE/RESTART small 80x52 visuals in
+the top row, hit rects still inflated to >=96x72, fight cluster more
+translucent (0.36) and dropped 16px. DATA labels inset/larger, name
+row clear; Burger menu boards taller, bottom line clear of the edge.
+SimonStaff remnants removed (files, ASSETS manifest, export filter;
+11 weapons truthful). Loader states first-visit ~120 MB / repeat
+cached; brotli q11 wire. Per-fighter pack splitting still deferred
+(same loader-rewrite route as round 13); COOP/COEP/CSP still not
+settable per-object on the r2.dev host (needs Worker/custom domain).
 Round 13 (2026-12-30, Gabriel loop thirteenth fix): Cronos wireframe
 cage FIXED in the mesh, no regen/credits — the cage was flat hologram
 panel shells (head/shoulder/hip) plus the runtime shard filter

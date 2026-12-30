@@ -3,7 +3,7 @@ extends Node3D
 ## Phase 2: per-fighter combo chains (Jeremy void / Gina gladius / Thema
 ## skate / Nate gamma 6-step Unity controllers), FighterMoves families for
 ## the rest, per-weapon orientation fit, per-arena camera framing.
-## 25 roster, 10 arenas, 12 weapons, Story/Versus select, DATA gauge HUD,
+## 25 roster, 10 arenas, 11 weapons, Story/Versus select, DATA gauge HUD,
 ## Area3D hit/hurt volumes (Unity HitCombat), AI Think (Unity FightMatch),
 ## rounds/timer/block kept from shipped Godot (ahead of Unity).
 ## SHIPPED build. Unique animations for all 25 fighters (promoted 2026-12-24).
@@ -71,7 +71,7 @@ const ARENA_CAM := {
 # board at feet. Rotations tuned from phase2 weapon sheet renders.
 const WEAPON_FIT := {
  "EricaSword":["RightHand",1.55,Vector3(0,0,0),Vector3(0,0.05,0.02)],
- "JeremyBoombox":["RightHand",0.62,Vector3(0,90,0),Vector3(0,-0.58,0.30)],  # round 13: smaller + lower/forward, clear of his face (was covering it)
+ "JeremyBoombox":["RightHand",0.58,Vector3(0,90,0),Vector3(0,-0.63,0.02)],  # round 14: axis trial — +Z floated it beside his head; pure -Y hangs at his waist, speakers to camera, clear of face
  "ThemaBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.25,0.10)],
  "ThemaYellowBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.32,0.10)],
  "NateGun":["RightHand",0.95,Vector3(0,0,0),Vector3(0,0.10,0.06)],
@@ -971,13 +971,13 @@ func _arena_dressing(arena_id: String) -> void:
 				var mx := -5.6 + i * 2.2
 				_dress_box(Vector3(mx - 0.55, 1.79, -2.35), Vector3(0.09, 1.14, 0.09), Color(0.30, 0.30, 0.34))
 				_dress_box(Vector3(mx + 0.55, 1.79, -2.35), Vector3(0.09, 1.14, 0.09), Color(0.30, 0.30, 0.34))
-				_dress_box(Vector3(mx, 2.82, -2.35), Vector3(1.55, 0.92, 0.1), Color(0.16, 0.18, 0.24))
-				_dress_box(Vector3(mx, 2.82, -2.28), Vector3(1.38, 0.74, 0.04), Color(0.98, 0.80, 0.35))
+				_dress_box(Vector3(mx, 2.86, -2.35), Vector3(1.55, 1.02, 0.1), Color(0.16, 0.18, 0.24))  # round 14 taller board
+				_dress_box(Vector3(mx, 2.86, -2.28), Vector3(1.38, 0.86, 0.04), Color(0.98, 0.80, 0.35))
 				# Round 13: third line sat on/below the board's bottom
 				# edge (clipped). Tighter stack, all inside the yellow.
-				_dress_label(menus[i][0], Vector3(mx, 3.09, -2.23), 54, Color(0.45, 0.10, 0.06))
+				_dress_label(menus[i][0], Vector3(mx, 3.14, -2.23), 54, Color(0.45, 0.10, 0.06))
 				for j in 3:
-					_dress_label(menus[i][j + 1], Vector3(mx, 2.90 - j * 0.16, -2.23), 34, Color(0.16, 0.12, 0.08))
+					_dress_label(menus[i][j + 1], Vector3(mx, 2.94 - j * 0.17, -2.23), 34, Color(0.16, 0.12, 0.08))  # round 14 bottom line 2.60, clear of board edge (2.43)
 			_contact_shadow(Vector3(-3.4, 0, -2.0), Vector3(5.4, 0, 1.7))  # counter
 			for i in 4:  # stools with legs + contact shadows
 				var sx := -5.2 + i * 1.25
@@ -1268,6 +1268,7 @@ uniform vec3 skin_base = vec3(0.52, 0.28, 0.12);
 uniform int skin_mode = 0;
 varying float skin_w;
 varying float head_w;
+varying float face_w;
 varying float local_y;
 void vertex() {
 	// Skin factor baked into vertex color by _apply_skin_shader from the
@@ -1275,6 +1276,7 @@ void vertex() {
 	// Gina's whole gi recolored black in the round-6 screenshot).
 	skin_w = COLOR.a;
 	head_w = COLOR.r;  // round 11: head-bone weight for the hair lift
+	face_w = COLOR.g;  // round 14: front-of-face head weight (fringe excluded)
 	local_y = VERTEX.y;  // round 12: Gina belt band stays white
 }
 void fragment() {
@@ -1324,14 +1326,15 @@ void fragment() {
 		// mottled white midriff. Blonde is forced on head-weighted
 		// pale texels + the dark ponytail above the shoulders, and
 		// the belt band narrows to the actual waist.
-		if (head_w > 0.40 && lum > 0.42 && col.r > col.b + 0.03) {
+		if (head_w > 0.40 && face_w < 0.35 && lum > 0.42 && col.r > col.b + 0.03) {  // round 14: blonde rule painted her face gold (mask-like)
 			col = vec3(0.88, 0.70, 0.36) * clamp(0.45 + lum * 0.75, 0.55, 1.10);
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
 		} else if (local_y > 1.22 && lum < 0.22 && skin_w < 0.60 && head_w < 0.40) {
 			col = vec3(0.80, 0.62, 0.30) * (0.55 + lum * 2.6);  // ponytail
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
 		}
-		bool belt = local_y > 0.99 && local_y < 1.03 && lum > 0.70;
+		bool belt = local_y > 0.985 && local_y < 1.035 && lum > 0.55;
+		if (belt) { col = vec3(0.92, 0.90, 0.86) * clamp(0.72 + lum * 0.35, 0.80, 1.05); lum = dot(col, vec3(0.299, 0.587, 0.114)); }  // round 14: solid white belt, no mottling
 		if (skin_w < 0.65 && head_w < 0.35 && !belt && lum > 0.28) {  // round 13: arm-weight bleed left white midriff
 			col = vec3(0.030, 0.032, 0.040) + vec3(lum * 0.10);
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
@@ -1341,15 +1344,16 @@ void fragment() {
 	// Round 13: face texels in shadow fell under the 0.40 gate and
 	// mottled pale/brown; head-weighted skin gates lower. Blonde
 	// hair (mode 3, lum > 0.62 warm) never gates to skin.
-	if (skin_mode == 0 || skin_mode == 3) gate = lum > (head_w > 0.50 ? 0.24 : 0.40) && col.r > col.b + 0.08 && col.r >= col.g - 0.04 && !(skin_mode == 3 && head_w > 0.40 && lum > 0.62);
+	if (skin_mode == 0 || skin_mode == 3) gate = lum > (face_w > 0.45 ? 0.16 : (head_w > 0.50 ? 0.24 : 0.40)) && col.r > col.b + 0.05 && col.r >= col.g - 0.04 && !(skin_mode == 3 && head_w > 0.40 && face_w < 0.35 && lum > 0.62);
 	// Thema: gold armor/trim is r>>b (even pale gold trim b < 0.48*r);
 	// brown skin keeps b > 0.48*r. Metallic armor
 	// never recolours either (round 8: her arm armor went brown).
 	else if (skin_mode == 1) gate = lum > 0.22 && col.r > col.b + 0.16 && col.g > col.b + 0.05 && col.b > col.r * 0.48;
-	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;  // modes 2 (Erica) + 3 (Gina skin)
+	else gate = lum > (face_w > 0.45 ? 0.22 : 0.40) && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;  // modes 2 (Erica) + 3 (Gina skin); round 14 face gate lower so the face reads through fringe shadow
 	if (gate && metallic < 0.35) {
 		// Smooth bone-weight blend, not a hard 0.45 step (seam line).
-		col = mix(col, skin_base * clamp(lum / 0.78, 0.62, 1.18), 0.92 * smoothstep(skin_mode == 3 ? 0.60 : 0.30, 0.85, skin_w));  // round 13: mode 3 arm-weight bleed mottled the gi
+		float face_boost = face_w > 0.45 ? 1.16 : 1.0;  // round 14: warm face lift vs hair mass
+		col = mix(col, skin_base * face_boost * clamp(lum / 0.78, 0.66, 1.22), 0.95 * smoothstep(skin_mode == 3 ? 0.60 : 0.30, 0.85, skin_w));  // round 13: mode 3 arm-weight bleed mottled the gi
 	}
 	ALBEDO = col;
 	ALPHA = tex.a * albedo_col.a;
@@ -1441,9 +1445,9 @@ func _apply_skin_shader(f: Dictionary) -> void:
 		"EricaCombat":
 			want = ["Head", "Neck", "ForeArm", "Hand", "UpLeg", "Leg"]; mode = 2; face_y = 1.72
 		"Gina":
-			want = ["Head", "Neck", "ForeArm", "Hand"]; mode = 3  # black gi + skin
+			want = ["Head", "Neck", "Hand"]; mode = 3  # black gi + skin; round 14 ForeArm dropped — cuffs are gi cloth, read white-grey mottled
 		"GinaPurple":
-			want = ["Head", "Neck", "ForeArm", "Hand"]; mode = 0  # purple data gi untouched
+			want = ["Head", "Neck", "Hand"]; mode = 0  # purple data gi untouched; ForeArm = sleeve, not skin
 		"Thema":
 			want = ["Head", "Neck", "Arm", "ForeArm", "Hand"]; mode = 1; face_y = 1.48
 	var stack: Array = [f.model]
@@ -1508,7 +1512,8 @@ func _apply_skin_shader(f: Dictionary) -> void:
 					if hw > 0.45 and (verts[vi].y > face_y or verts[vi].z < 0.02 \
 							or (absf(verts[vi].x) > 0.115 and verts[vi].y > face_y - 0.28)):
 						sw = 0.0
-					colors[vi] = Color(hw, 1, 1, sw)  # r = head weight (hair lift)
+					var fw := hw if (hw > 0.45 and sw > 0.0) else 0.0  # front face only; fringe zeroed above
+					colors[vi] = Color(hw, fw, 1, sw)  # r=head (hair), g=face, a=skin
 				arrays[Mesh.ARRAY_COLOR] = colors
 				changed = true
 			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -2042,7 +2047,19 @@ func _face_yaw(f: Dictionary) -> float:
 	# The shared +0.65 yaw turned Erica's back/hair to camera. Tilt her
 	# toward camera instead so her face/skin read in 3/4 profile.
 	if f.id == "Erica":
-		return -1.08 * f.facing if f.facing > 0.0 else PI + 1.08  # round 12: face to camera 3/4, hair behind shoulder
+		# Round 14 yaw sweep: -1.08 still showed mostly hair mass;
+		# -1.35 brings face/chest and the tsuka hand to camera while
+		# the blade stays clear of her body in combo frames.
+		return -1.35 * f.facing if f.facing > 0.0 else PI + 1.35
+	if f.id in ["Gina", "GinaPurple"]:
+		# Round 14 yaw sweep: Gina's idle stance turns her face away
+		# at the shared +0.95 (gold hair mask); -0.75 brings her
+		# warm-brown face to camera, blonde hair at the sides.
+		return -0.75 * f.facing
+	if f.id in ["Jeremy", "JeremyData"]:
+		# Round 14: 0.55 reads Jeremy's face 3/4 beside his guard
+		# hand (0.95 hid it) and still angles toward the foe.
+		return 0.55 * f.facing
 	return FACE_YAW * f.facing
 
 func _play(f: Dictionary, key: String, blend := 0.12, duration := 0.0,
@@ -2079,12 +2096,16 @@ func _build_hud() -> void:
 	# fighter name (clipped both). Dark pill + label row clear of the
 	# bar (ends y76) and the name (moved to y100); the unexplained 68
 	# tick is gone — 30 = special, 100 = ult, both labelled.
+	hud.data_labels = []
 	for spec in [[30.0, false], [950.0, true]]:
 		var pill := ColorRect.new()
-		pill.position = Vector2(spec[0], 77); pill.size = Vector2(300, 19)
-		pill.color = Color(0.02, 0.04, 0.07, 0.62); layer.add_child(pill)
-		var dl := _label(layer, Vector2(spec[0] + 4, 78), 13, "DATA")
-		dl.size = Vector2(292, 16)
+		pill.position = Vector2(spec[0], 76); pill.size = Vector2(300, 23)
+		pill.color = Color(0.02, 0.04, 0.07, 0.72); layer.add_child(pill)
+		# Round 14: DATA sat at the screen edge, half-clipped by the
+		# name row; inset 10px, larger, pill taller, name pushed down.
+		var dl := _label(layer, Vector2(spec[0] + 10, 77), 15, "DATA")
+		dl.size = Vector2(280, 20)
+		hud.data_labels.append(dl)
 		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if spec[1] else HORIZONTAL_ALIGNMENT_LEFT
 		dl.add_theme_color_override("font_color", Color(0.65, 0.95, 1.0))
 		dl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
@@ -2095,13 +2116,13 @@ func _build_hud() -> void:
 			tick.position = Vector2(tx - 1.0, 50); tick.size = Vector2(2, 28)
 			tick.color = Color(1.0, 0.85, 0.25, 0.95) if frac >= 1.0 else Color(0.9, 0.95, 1.0, 0.8)
 			layer.add_child(tick)
-			var tl := _label(layer, Vector2(tx - 20, 78), 11, "100" if frac >= 1.0 else "30")
+			var tl := _label(layer, Vector2(tx - 20, 79), 12, "100" if frac >= 1.0 else "30")
 			tl.size = Vector2(40, 14); tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			tl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
 			tl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
 			tl.add_theme_constant_override("outline_size", 4)
-	hud.p1_name = _label(layer, Vector2(30, 100), 24, "")
-	hud.cpu_name = _label(layer, Vector2(830, 100), 24, "")
+	hud.p1_name = _label(layer, Vector2(30, 104), 24, "")
+	hud.cpu_name = _label(layer, Vector2(830, 104), 24, "")
 	hud.cpu_name.size = Vector2(420, 30)
 	hud.cpu_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.timer = _label(layer, Vector2(612, 10), 44, "99")
@@ -2153,17 +2174,24 @@ func _build_hud() -> void:
 	# (mouse_filter ignore): _input tracks every touch index itself,
 	# because Godot Buttons + emulate-mouse drop the second finger
 	# (hold LEFT + tap LIGHT never fired LIGHT).
-	for spec in [["LEFT",4,548,"left"],["RIGHT",104,548,"right"],
-			["RUN",4,468,"run"],["JUMP",104,468,"jump"],
-			["DODGE",4,388,"dodge"],["CROUCH",104,388,"crouch"],
-			["LIGHT",880,548,"light"],["HEAVY",980,548,"heavy"],
-			["BLOCK",1080,548,"block"],["THROW",1180,548,"throw"],
-			["SPECIAL",980,468,"special"],["ULT",1080,468,"ult"],
-			["SPEECH",1180,468,"speech"],["HELP",1180,388,"help"],
-			["BACK",4,132,"back"],["MUTE",104,132,"mute"],
-			["PAUSE",1080,132,"pause"],["RESTART",1180,132,"restart"]]:
+	# Round 14 utility balance: BACK/MUTE/PAUSE/RESTART/SPEECH/HELP
+	# are small visuals (80x52) in the top utility row so they stop
+	# covering fighters; _touch_hit inflates every rect to at least
+	# 96x72, so thumb targets are unchanged. Fight rows drop 16px.
+	for spec in [["LEFT",4,564,"left"],["RIGHT",104,564,"right"],
+			["RUN",4,484,"run"],["JUMP",104,484,"jump"],
+			["DODGE",4,404,"dodge"],["CROUCH",104,404,"crouch"],
+			["LIGHT",880,564,"light"],["HEAVY",980,564,"heavy"],
+			["BLOCK",1080,564,"block"],["THROW",1180,564,"throw"],
+			["SPECIAL",980,484,"special"],["ULT",1080,484,"ult"],
+			["SPEECH",1080,404,"speech"],["HELP",1180,404,"help"],
+			["BACK",4,136,"back"],["MUTE",88,136,"mute"],
+			["PAUSE",1028,136,"pause"],["RESTART",1112,136,"restart"]]:
 		var tb := Button.new(); tb.text = spec[0]
-		tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(96, 72)
+		var utility: bool = spec[3] in ["back", "mute", "pause", "restart"]
+		tb.position = Vector2(spec[1], spec[2])
+		tb.size = Vector2(80, 52) if utility else Vector2(96, 72)
+		tb.set_meta("utility", utility)
 		tb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tb.add_theme_font_size_override("font_size", 16)
 		var tsb := StyleBoxFlat.new()
@@ -2171,7 +2199,7 @@ func _build_hud() -> void:
 		# corners. Translucent backing (fighter reads through) with
 		# outlined white text keeps labels readable on bright arenas;
 		# target size unchanged (96x72 + 6px hit inflation).
-		tsb.bg_color = Color(0.02, 0.05, 0.04, 0.48)
+		tsb.bg_color = Color(0.02, 0.05, 0.04, 0.36)  # round 14: fighters read through the cluster
 		tsb.border_color = Color(0.35, 0.95, 0.55, 0.9)
 		tsb.set_border_width_all(2); tsb.set_corner_radius_all(10)
 		tb.add_theme_stylebox_override("normal", tsb)
@@ -2233,7 +2261,10 @@ func _touch_hit(pos: Vector2) -> String:
 	for act in hud.touch_btns:
 		var b: Button = hud.touch_btns[act]
 		if not b.visible: continue
-		var r := Rect2(b.position, b.size).grow(6.0)
+		# Inflate to a >=96x72 thumb target even for small utility visuals.
+		var gx: float = maxf(6.0, (96.0 - b.size.x) * 0.5)
+		var gy: float = maxf(6.0, (72.0 - b.size.y) * 0.5)
+		var r := Rect2(b.position, b.size).grow_individual(gx, gy, gx, gy)
 		if r.has_point(pos):
 			var d := pos.distance_squared_to(b.position + b.size * 0.5)
 			if d < best_d: best_d = d; best = act
@@ -4455,8 +4486,8 @@ func _run_tests() -> void:
 	_check("touch buttons full set sized", hud.touch_btns.size() == 18
 		and hud.touch_btns.light.size.x == 96 and hud.touch_btns.ult.size.y == 72  # round 12: 88x62 was 55x39 CSS px
 		and hud.touch_btns.light.modulate.a > 0.9
-		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a > 0.40
-		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a < 0.60  # round 13: translucent, fighters read through
+		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a > 0.28  # round 14: more translucent, fighters read through
+		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a < 0.45
 		and hud.touch_btns.light.get_theme_color("font_color") == Color.WHITE
 		and hud.touch_btns.has("back") and hud.touch_btns.has("mute")
 		and hud.touch_btns.has("throw") and hud.has("next_btn")
@@ -4627,8 +4658,8 @@ func _run_tests() -> void:
 	_check("hp scaled for 45-75s matches", p1.max_hp > 115.0 and p1.max_hp < 135.0 and cpu.max_hp < 150.0)
 	# --- round-3 regressions ---
 	_check("data economy tuned", DATA_GAIN_LIGHT <= 4.0 and SPECIAL_COST == 30.0 and DATA_TRICKLE < 0.3)
-	_check("erica face yaw toward camera", _face_yaw({"id": "Erica", "facing": 1.0}) < 0.0
-		and _face_yaw({"id": "Erica", "facing": -1.0}) > PI)
+	_check("erica face yaw toward camera", _face_yaw({"id": "Erica", "facing": 1.0}) < -1.2
+		and _face_yaw({"id": "Erica", "facing": -1.0}) > PI + 1.2)
 	var saved_mode := game_mode; game_mode = "Story"; story_stage = 2
 	_check("damon brain level 1", _ai_level("cpu") == 1)
 	story_stage = 4
@@ -4999,8 +5030,26 @@ func _run_tests() -> void:
 	for c3 in arena_root.get_children():
 		if c3 is Label3D and str(c3.get_meta("dress_label", "")) != "":
 			menu_n += 1
-			if c3.position.y < 2.52 or c3.position.y > 3.16: menu_ok = false
+			if c3.position.y < 2.56 or c3.position.y > 3.20: menu_ok = false  # round 14 raised stack
 	_check("burger menu labels inside boards", menu_ok and menu_n == 12)
+	# --- round-14 regressions ---
+	_check("gina/jeremy face yaw 3/4", absf(_face_yaw({"id": "Gina", "facing": 1.0}) + 0.75) < 0.001
+		and absf(_face_yaw({"id": "Jeremy", "facing": -1.0}) + 0.55) < 0.001)
+	_check("weapons 11 no staff remnant", WEAPONS.size() == 11 and not ("SimonStaff" in WEAPONS))
+	_check("jeremy boombox waist hang", float(WEAPON_FIT["JeremyBoombox"][1]) <= 0.62
+		and absf((WEAPON_FIT["JeremyBoombox"][3] as Vector3).z) < 0.05
+		and (WEAPON_FIT["JeremyBoombox"][3] as Vector3).y < -0.55)
+	_set_touch_visible(true)
+	var ub: Button = hud.touch_btns["back"]
+	var utility_hit := _touch_hit(ub.position + Vector2(-7, 26)) == "back"
+	_check("touch utility small visual full hit", ub.size.x < 96 and ub.size.y < 72 and utility_hit
+		and hud.touch_btns["left"].size == Vector2(96, 72)
+		and (hud.touch_btns["left"].get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a < 0.45)
+	_set_touch_visible(false)
+	var data_ok: bool = hud.data_labels.size() == 2
+	for dl2 in hud.data_labels:
+		if dl2.position.x < 30 or dl2.position.x + dl2.size.x > 1250 or dl2.position.y < 76: data_ok = false
+	_check("data labels inset not clipped", data_ok)
 	_back_to_select()
 	print("PORT_TEST DONE failures=", test_failures)
 	# Same exit cleanup as CPU matches (intermittent 2-ObjectDB leak).

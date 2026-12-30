@@ -570,12 +570,6 @@ Binary assets are excluded from this code-only repo. Expected layout under `asse
 | assets/port/weapons/RamonTablet_wpn_ramon_tablet_d.jpg.import | 1461 |
 | assets/port/weapons/RamonTablet_wpn_ramon_tablet_n_gl.jpg | 50371 |
 | assets/port/weapons/RamonTablet_wpn_ramon_tablet_n_gl.jpg.import | 1540 |
-| assets/port/weapons/SimonStaff.glb | 359004 |
-| assets/port/weapons/SimonStaff.glb.import | 1219 |
-| assets/port/weapons/SimonStaff_wpn_simon_staff_d.jpg | 184921 |
-| assets/port/weapons/SimonStaff_wpn_simon_staff_d.jpg.import | 1452 |
-| assets/port/weapons/SimonStaff_wpn_simon_staff_n_gl.jpg | 69378 |
-| assets/port/weapons/SimonStaff_wpn_simon_staff_n_gl.jpg.import | 1528 |
 | assets/port/weapons/ThemaBoard.glb | 105340 |
 | assets/port/weapons/ThemaBoard.glb.import | 1219 |
 | assets/port/weapons/ThemaBoard_wpn_thema_board_d.jpg | 97876 |
