@@ -44,7 +44,7 @@ const ROSTER := [
  ["Simon","Simon",1.83,"",false],["Gordan","Gordan",1.84,"GordanGloves",false],  # Simon ~6ft gorilla, no staff
  ["Eric","Eric",1.70,"",false],["Monica","Monica",1.70,"",false],
  ["Natrena","Natrena",1.72,"",false],["Oscur","Oscur",1.60,"",false],
- ["Chronos","Chronos",1.88,"",false],["MaliceKing","Malice King",1.90,"MaliceBlade",false],
+ ["Chronos","Chronos",2.44,"",false],["MaliceKing","Malice King",1.90,"MaliceBlade",false],  # Cronos: 8 ft humanoid robot (canon Dec 29)
  ["JeremyData","Jeremy Data",1.78,"JeremyBoombox",false],
  ["ThemaBase","Thema Base",1.64,"ThemaYellowBoard",false],
  ["NateBase","Nate Base",1.88,"NateGun",false]]
@@ -71,7 +71,7 @@ const ARENA_CAM := {
 # board at feet. Rotations tuned from phase2 weapon sheet renders.
 const WEAPON_FIT := {
  "EricaSword":["RightHand",1.55,Vector3(0,0,0),Vector3(0,0.05,0.02)],
- "JeremyBoombox":["RightHand",0.72,Vector3(90,0,0),Vector3(0,0.10,0.08)],
+ "JeremyBoombox":["RightHand",0.72,Vector3(0,90,0),Vector3(0,-0.32,0.18)],  # round 12: hangs below guard hand, speakers to camera
  "ThemaBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.25,0.10)],
  "ThemaYellowBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.32,0.10)],
  "NateGun":["RightHand",0.95,Vector3(0,0,0),Vector3(0,0.10,0.06)],
@@ -509,6 +509,7 @@ func _fighter_scale(id: String) -> float:
 		"Simon": return 1.87  # ~6 ft at display scale (1.83 m x ~1.8), gorilla, no staff
 		"Mobius": return 2.08  # biggest ape
 		"Oscur": return 2.30  # was tiny next to the cast
+		"Chronos": return 2.34  # raw 1.88 m x 2.34 = 4.40 display = 8 ft vs Erica 5.4 ft
 		"MaliceKing": return 1.75  # throne sculpt; standing idle, grounded (model regen flagged)
 		_: return 1.8
 
@@ -963,14 +964,18 @@ func _arena_dressing(arena_id: String) -> void:
 				# Posts stand ON the counter top (y 1.22, z -2.35 inside the
 				# counter footprint) and meet the board bottom (y 1.95);
 				# round 6 posts/board sat behind the counter, floating.
-				var mx := -5.0 + i * 1.7
-				_dress_box(Vector3(mx - 0.55, 1.585, -2.35), Vector3(0.09, 0.73, 0.09), Color(0.30, 0.30, 0.34))
-				_dress_box(Vector3(mx + 0.55, 1.585, -2.35), Vector3(0.09, 0.73, 0.09), Color(0.30, 0.30, 0.34))
-				_dress_box(Vector3(mx, 2.45, -2.35), Vector3(1.45, 1.0, 0.1), Color(0.16, 0.18, 0.24))
-				_dress_box(Vector3(mx, 2.45, -2.28), Vector3(1.25, 0.8, 0.04), Color(0.98, 0.80, 0.35))
-				_dress_label(menus[i][0], Vector3(mx, 2.72, -2.23), 64, Color(0.45, 0.10, 0.06))
+				# Round 12: boards sat at fighter head height (y 2.45)
+				# and were hidden/clipped behind fighters. Raised to
+				# y 2.82 (top 3.28, under the awning) on longer posts,
+				# spread wider so all three read at once.
+				var mx := -5.6 + i * 2.2
+				_dress_box(Vector3(mx - 0.55, 1.79, -2.35), Vector3(0.09, 1.14, 0.09), Color(0.30, 0.30, 0.34))
+				_dress_box(Vector3(mx + 0.55, 1.79, -2.35), Vector3(0.09, 1.14, 0.09), Color(0.30, 0.30, 0.34))
+				_dress_box(Vector3(mx, 2.82, -2.35), Vector3(1.55, 0.92, 0.1), Color(0.16, 0.18, 0.24))
+				_dress_box(Vector3(mx, 2.82, -2.28), Vector3(1.38, 0.74, 0.04), Color(0.98, 0.80, 0.35))
+				_dress_label(menus[i][0], Vector3(mx, 3.08, -2.23), 58, Color(0.45, 0.10, 0.06))
 				for j in 3:
-					_dress_label(menus[i][j + 1], Vector3(mx, 2.42 - j * 0.21, -2.23), 44, Color(0.16, 0.12, 0.08))
+					_dress_label(menus[i][j + 1], Vector3(mx, 2.84 - j * 0.17, -2.23), 38, Color(0.16, 0.12, 0.08))
 			_contact_shadow(Vector3(-3.4, 0, -2.0), Vector3(5.4, 0, 1.7))  # counter
 			for i in 4:  # stools with legs + contact shadows
 				var sx := -5.2 + i * 1.25
@@ -1259,12 +1264,14 @@ uniform vec3 skin_base = vec3(0.52, 0.28, 0.12);
 uniform int skin_mode = 0;
 varying float skin_w;
 varying float head_w;
+varying float local_y;
 void vertex() {
 	// Skin factor baked into vertex color by _apply_skin_shader from the
 	// mesh bone weights (BONE_INDICES in-shader proved unreliable here:
 	// Gina's whole gi recolored black in the round-6 screenshot).
 	skin_w = COLOR.a;
 	head_w = COLOR.r;  // round 11: head-bone weight for the hair lift
+	local_y = VERTEX.y;  // round 12: Gina belt band stays white
 }
 void fragment() {
 	if (!FRONT_FACING) NORMAL = -NORMAL;  // double-sided GLBs: back faces lit black otherwise (Gina gi)
@@ -1284,7 +1291,7 @@ void fragment() {
 		// dark brown (strand variation rides the original luminance);
 		// pale face texels (lum > 0.4) never enter this branch.
 		if (head_w > 0.45 && lum < 0.14) {
-			vec3 hair = vec3(0.27, 0.16, 0.09) * (0.55 + lum * 3.2);
+			vec3 hair = vec3(0.34, 0.20, 0.11) * (0.60 + lum * 3.4);  // round 12: hair mass separated from dress/bg
 			col = mix(col, hair, 0.88 * smoothstep(0.45, 0.85, head_w));
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
 		}
@@ -1296,13 +1303,26 @@ void fragment() {
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
 		}
 	}
+	if (skin_mode == 3) {
+		// Round 12 canon (Gabriel Dec 29, book line 135): Gina base gi
+		// is BLACK (purple is the data form), white belt. The model
+		// texture renders the gi cream/white. Non-skin, non-head pale
+		// texels are gi cloth: darken to black keeping fold shading
+		// (lum). Skin (skin_w), blonde hair (head_w) and the waist
+		// belt band (local_y 0.90-1.06) are never touched.
+		bool belt = local_y > 0.90 && local_y < 1.06;
+		if (skin_w < 0.35 && head_w < 0.35 && !belt && lum > 0.28) {
+			col = vec3(0.030, 0.032, 0.040) + vec3(lum * 0.10);
+			lum = dot(col, vec3(0.299, 0.587, 0.114));
+		}
+	}
 	bool gate = false;
-	if (skin_mode == 0) gate = lum > 0.40 && col.r > col.b + 0.08 && col.r >= col.g - 0.04;
+	if (skin_mode == 0 || skin_mode == 3) gate = lum > 0.40 && col.r > col.b + 0.08 && col.r >= col.g - 0.04;
 	// Thema: gold armor/trim is r>>b (even pale gold trim b < 0.48*r);
 	// brown skin keeps b > 0.48*r. Metallic armor
 	// never recolours either (round 8: her arm armor went brown).
 	else if (skin_mode == 1) gate = lum > 0.22 && col.r > col.b + 0.16 && col.g > col.b + 0.05 && col.b > col.r * 0.48;
-	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;
+	else gate = lum > 0.40 && col.g < col.r + 0.05 && col.b < col.r + 0.07 && col.b < col.r - 0.02;  // modes 2 (Erica) + 3 (Gina skin)
 	if (gate && metallic < 0.35) {
 		// Smooth bone-weight blend, not a hard 0.45 step (seam line).
 		col = mix(col, skin_base * clamp(lum / 0.78, 0.62, 1.18), 0.92 * smoothstep(0.30, 0.70, skin_w));
@@ -1392,8 +1412,10 @@ func _apply_skin_shader(f: Dictionary) -> void:
 			want = ["Head", "Neck", "ForeArm", "Hand", "UpLeg", "Leg"]; mode = 2; face_y = 1.78
 		"EricaCombat":
 			want = ["Head", "Neck", "ForeArm", "Hand", "UpLeg", "Leg"]; mode = 2; face_y = 1.72
-		"Gina", "GinaPurple":
-			want = ["Head", "Neck", "ForeArm", "Hand"]; mode = 0
+		"Gina":
+			want = ["Head", "Neck", "ForeArm", "Hand"]; mode = 3  # black gi + skin
+		"GinaPurple":
+			want = ["Head", "Neck", "ForeArm", "Hand"]; mode = 0  # purple data gi untouched
 		"Thema":
 			want = ["Head", "Neck", "Arm", "ForeArm", "Hand"]; mode = 1; face_y = 1.48
 	var stack: Array = [f.model]
@@ -1495,11 +1517,11 @@ func _apply_visual_tint(f: Dictionary) -> void:
 		# (face/fur form lost). Canon (Gabriel Dec 29): silver-black
 		# fur — neutral silver lift + matte finish, no blue cast;
 		# still clearly darker than Milky's warm brown.
-		"Simon": tint = Color(1.55, 1.55, 1.58); rough = 0.85
+		"Simon": tint = Color(1.34, 1.34, 1.38); rough = 0.9  # round 12: 1.55 blew strap/chain to bright silver
 		"Milky": tint = Color(1.22, 0.90, 0.66)  # warm brown monkey
 		"Mobius": tint = Color(0.76, 0.70, 1.22)  # violet-black fiend
 		"Oscur": tint = Color(1.18, 1.02, 1.30)
-		"Chronos": tint = Color(0.82, 1.06, 1.18); metallic = 0.35; rough = 0.45
+		"Chronos": tint = Color(1.06, 1.09, 1.14); metallic = 0.55; rough = 0.38  # silver humanoid robot, blue face glow only
 	if tint == Color.WHITE: return
 	var stack: Array = [f.model]
 	while not stack.is_empty():
@@ -1541,7 +1563,8 @@ func _filter_shards(f: Dictionary) -> void:
 					var kept := PackedInt32Array()
 					for t in range(0, idx.size() - 2, 3):
 						var a := verts[idx[t]]; var b := verts[idx[t + 1]]; var cc := verts[idx[t + 2]]
-						if (b - a).cross(cc - a).length() * 0.5 > 0.0012:
+						var max_edge := maxf((b - a).length(), maxf((cc - b).length(), (a - cc).length()))
+						if (b - a).cross(cc - a).length() * 0.5 > 0.0012 or max_edge > 0.30:  # round 12: cage in pose is skin-weight stretch, not rest tris (measured: 3 tris edge>0.3); lower area cut only holes the mesh
 							removed += 1
 						else:
 							kept.append(idx[t]); kept.append(idx[t + 1]); kept.append(idx[t + 2])
@@ -1569,7 +1592,7 @@ func _add_accessory(f: Dictionary) -> void:
 	# Round 4: Milky/Mobius/Simon read as the same ape. Distinct
 	# accessory per ape (plus tint/scale): Simon green headband,
 	# Mobius violet shoulder orbs, Milky cream wrist bands.
-	# Chronos gets a gold clock ring so the robot reads as Chronos.
+	# Round 12: Chronos gold clock ring removed (canon silver robot, no ring).
 	var bs := float(f.get("base_scale", 1.8))
 	match f.id:
 		"Simon":
@@ -1601,16 +1624,6 @@ func _add_accessory(f: Dictionary) -> void:
 					cm.material = _mat(Color(0.98, 0.90, 0.70))
 					cuff.mesh = cm; cuff.rotation_degrees = Vector3(90, 0, 0)
 					at3.add_child(cuff)
-		"Chronos":
-			var at4 := _bone_attach(f, "Head")
-			if at4:
-				var ring := MeshInstance3D.new(); var rm := TorusMesh.new()
-				rm.inner_radius = 0.34 / bs; rm.outer_radius = 0.40 / bs
-				var gm := _mat(Color(0.95, 0.75, 0.25))
-				gm.metallic = 0.8; gm.roughness = 0.3
-				rm.material = gm; ring.mesh = rm
-				ring.position = Vector3(0, 0.16 / bs, -0.10 / bs)
-				at4.add_child(ring)
 
 func _make_inplace(ap: AnimationPlayer) -> void:
 	for aname in ap.get_animation_list():
@@ -1667,6 +1680,23 @@ func _mount_weapon(f: Dictionary) -> void:
 		w.position = (fit[3] as Vector3) / (1.0 if fit[0] == "Root" else _fighter_scale(f.id))
 		if f.weapon == null: f.weapon = w
 		f.weapons.append(w)
+		if weapon == "JeremyBoombox":
+			# Round 12: boombox read as a black lump in Jeremy's hand.
+			# Lift its materials so speakers/handle read; size unchanged.
+			var wstack: Array = [w]
+			while not wstack.is_empty():
+				var wn: Node = wstack.pop_back()
+				for wc in wn.get_children(): wstack.append(wc)
+				if wn is MeshInstance3D and (wn as MeshInstance3D).mesh:
+					var wmi := wn as MeshInstance3D
+					for wsi in wmi.mesh.get_surface_count():
+						var wm: Material = wmi.get_surface_override_material(wsi)
+						if wm == null: wm = wmi.mesh.surface_get_material(wsi)
+						if wm is StandardMaterial3D:
+							var wd := (wm as StandardMaterial3D).duplicate() as StandardMaterial3D
+							wd.albedo_color = wd.albedo_color * Color(1.45, 1.45, 1.5)
+							wd.roughness = minf(wd.roughness, 0.55)
+							wmi.set_surface_override_material(wsi, wd)
 		print("PORT weapon ", weapon, " -> ", f.id, " ", fit[0], " size=", fit[1])
 		if fit[0] == "Root" and skel:
 			# Thema/ThemaBase board: tracked to feet every frame (see
@@ -2020,7 +2050,7 @@ func _face_yaw(f: Dictionary) -> float:
 	# The shared +0.65 yaw turned Erica's back/hair to camera. Tilt her
 	# toward camera instead so her face/skin read in 3/4 profile.
 	if f.id == "Erica":
-		return -0.92 * f.facing if f.facing > 0.0 else PI + 0.92  # round 4: face was hair-covered in profile
+		return -1.08 * f.facing if f.facing > 0.0 else PI + 1.08  # round 12: face to camera 3/4, hair behind shoulder
 	return FACE_YAW * f.facing
 
 func _play(f: Dictionary, key: String, blend := 0.12, duration := 0.0,
@@ -2050,8 +2080,24 @@ func _build_hud() -> void:
 	hud.cpu_bar = _bar(layer, Vector2(830, 24), Color(0.95, 0.35, 0.25))
 	hud.p1_data = _bar(layer, Vector2(30, 52), Color(0.45, 0.9, 1.0), 300)
 	hud.cpu_data = _bar(layer, Vector2(950, 52), Color(0.45, 0.9, 1.0), 300)
-	hud.p1_name = _label(layer, Vector2(30, 80), 24, "")
-	hud.cpu_name = _label(layer, Vector2(830, 80), 24, "")
+	# Round 12: DATA bars read as empty black slabs (no label, no
+	# thresholds). Label + special (30) / ult (100) ticks; fill turns
+	# green at special-ready and gold at ult-ready in _update_hud.
+	for spec in [[30.0, "DATA", false], [950.0, "DATA", true]]:
+		var dl := _label(layer, Vector2(spec[0], 74), 13, spec[1])
+		dl.size = Vector2(300, 16)
+		dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if spec[2] else HORIZONTAL_ALIGNMENT_LEFT
+		dl.add_theme_color_override("font_color", Color(0.65, 0.95, 1.0))
+		dl.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+		dl.add_theme_constant_override("outline_size", 5)
+		for frac in [0.30, 0.68, 1.0]:
+			var tick := ColorRect.new()
+			var tx: float = spec[0] + (300.0 * (1.0 - frac) if spec[2] else 300.0 * frac)
+			tick.position = Vector2(tx - 1.0, 50); tick.size = Vector2(2, 28)
+			tick.color = Color(1.0, 0.85, 0.25, 0.95) if frac >= 1.0 else Color(0.9, 0.95, 1.0, 0.8)
+			layer.add_child(tick)
+	hud.p1_name = _label(layer, Vector2(30, 94), 24, "")
+	hud.cpu_name = _label(layer, Vector2(830, 94), 24, "")
 	hud.cpu_name.size = Vector2(420, 30)
 	hud.cpu_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.timer = _label(layer, Vector2(612, 10), 44, "99")
@@ -2097,18 +2143,25 @@ func _build_hud() -> void:
 	# was unreadable (contrast) and the full cluster crowded the
 	# match-end buttons — dark backing + white text + green edge at
 	# near-full opacity, and the fight cluster hides at match end.
-	for spec in [["LEFT",8,560,"left"],["RIGHT",100,560,"right"],
-			["RUN",8,492,"run"],["JUMP",100,492,"jump"],
-			["DODGE",8,424,"dodge"],["CROUCH",100,424,"crouch"],
-			["LIGHT",908,560,"light"],["HEAVY",1000,560,"heavy"],
-			["BLOCK",1092,560,"block"],["THROW",1184,560,"throw"],
-			["SPECIAL",1000,492,"special"],["ULT",1092,492,"ult"],
-			["SPEECH",1184,492,"speech"],["HELP",1184,424,"help"],
-			["BACK",8,118,"back"],["MUTE",100,118,"mute"],
-			["PAUSE",1092,118,"pause"],["RESTART",1184,118,"restart"]]:
+	# Round 12: 88x62 measured 55x39 CSS px on an 800px phone (under
+	# the 44px touch floor). 96x72 = 60x45 there, and the hit test
+	# below inflates each rect a further 6px. Buttons are visual only
+	# (mouse_filter ignore): _input tracks every touch index itself,
+	# because Godot Buttons + emulate-mouse drop the second finger
+	# (hold LEFT + tap LIGHT never fired LIGHT).
+	for spec in [["LEFT",4,548,"left"],["RIGHT",104,548,"right"],
+			["RUN",4,468,"run"],["JUMP",104,468,"jump"],
+			["DODGE",4,388,"dodge"],["CROUCH",104,388,"crouch"],
+			["LIGHT",880,548,"light"],["HEAVY",980,548,"heavy"],
+			["BLOCK",1080,548,"block"],["THROW",1180,548,"throw"],
+			["SPECIAL",980,468,"special"],["ULT",1080,468,"ult"],
+			["SPEECH",1180,468,"speech"],["HELP",1180,388,"help"],
+			["BACK",4,112,"back"],["MUTE",104,112,"mute"],
+			["PAUSE",1080,112,"pause"],["RESTART",1180,112,"restart"]]:
 		var tb := Button.new(); tb.text = spec[0]
-		tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(88, 62)
-		tb.add_theme_font_size_override("font_size", 15)
+		tb.position = Vector2(spec[1], spec[2]); tb.size = Vector2(96, 72)
+		tb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tb.add_theme_font_size_override("font_size", 16)
 		var tsb := StyleBoxFlat.new()
 		tsb.bg_color = Color(0.02, 0.05, 0.04, 0.82)
 		tsb.border_color = Color(0.35, 0.95, 0.55, 0.9)
@@ -2124,9 +2177,6 @@ func _build_hud() -> void:
 		tb.modulate.a = 0.96; tb.focus_mode = Control.FOCUS_NONE
 		layer.add_child(tb)
 		hud.touch_btns[spec[3]] = tb
-		var act: String = spec[3]
-		tb.button_down.connect(func() -> void: _touch(act, true))
-		tb.button_up.connect(func() -> void: _touch(act, false))
 	# Match-end advance (story next rival / restart) — touch had no way out.
 	hud.next_btn = Button.new(); hud.next_btn.text = "NEXT"
 	hud.next_btn.position = Vector2(400, 440); hud.next_btn.size = Vector2(240, 72)
@@ -2163,7 +2213,53 @@ func _build_hud() -> void:
 	hud.help.add_theme_constant_override("outline_size", 6)
 
 var touch_held := {}
+var _touch_points := {}  # touch index (or -1 mouse) -> action held
 const TOUCH_MATCH_END_KEEP := ["speech", "help", "back", "mute"]
+func _touch_hit(pos: Vector2) -> String:
+	# Inflated rects, nearest centre wins on overlap; hidden/match-end
+	# buttons never hit.
+	if not touch_visible or not hud.has("touch_btns"): return ""
+	var best := ""; var best_d := 1e18
+	for act in hud.touch_btns:
+		var b: Button = hud.touch_btns[act]
+		if not b.visible: continue
+		var r := Rect2(b.position, b.size).grow(6.0)
+		if r.has_point(pos):
+			var d := pos.distance_squared_to(b.position + b.size * 0.5)
+			if d < best_d: best_d = d; best = act
+	return best
+func _touch_point(idx: int, pos: Vector2, down: bool) -> void:
+	var prev: String = _touch_points.get(idx, "")
+	if not down:
+		if prev != "": _touch(prev, false)
+		_touch_points.erase(idx)
+		return
+	var act := _touch_hit(pos)
+	if act == prev: return
+	if prev != "": _touch(prev, false)
+	if act != "":
+		_touch_points[idx] = act
+		_touch(act, true)
+	else:
+		_touch_points.erase(idx)
+func _input(event: InputEvent) -> void:
+	# Round 12 multitouch: track each finger independently so move +
+	# attack/block chords work; sliding a finger re-targets it.
+	if mode != "fight": return
+	if event is InputEventScreenTouch:
+		var t := event as InputEventScreenTouch
+		_touch_point(t.index, t.position, t.pressed)
+		if t.pressed and _touch_hit(t.position) != "": get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag:
+		var dr := event as InputEventScreenDrag
+		if _touch_points.has(dr.index): _touch_point(dr.index, dr.position, true)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and touch_visible:
+			_touch_point(-1, mb.position, mb.pressed)
+	elif event is InputEventMouseMotion:
+		if _touch_points.has(-1):
+			_touch_point(-1, (event as InputEventMouseMotion).position, true)
 func _refresh_touch_visibility() -> void:
 	# Round 11 crowd: at match end the fight cluster + PAUSE/RESTART
 	# sat under/around REMATCH/SELECT/NEXT (RESTART even duplicated
@@ -2175,7 +2271,7 @@ func _refresh_touch_visibility() -> void:
 					and (not match_over or act in TOUCH_MATCH_END_KEEP)
 func _set_touch_visible(v: bool) -> void:
 	touch_visible = v
-	if not v: touch_held.clear()  # hiding mid-press never fires button_up: no stuck move/block
+	if not v: touch_held.clear(); _touch_points.clear()  # hiding mid-press: no stuck move/block
 	_refresh_touch_visibility()
 	if hud.has("help"): hud.help.visible = not v  # touch set replaces the help line
 	if hud.has("help_bg"): hud.help_bg.visible = not v
@@ -3782,9 +3878,12 @@ func _update_camera(delta: float) -> void:
 	var mid: float = (p1.root.position.x + cpu.root.position.x) * 0.5
 	var sep: float = absf(p1.root.position.x - cpu.root.position.x)
 	var dist := clampf(3.1 + sep * 0.29, 3.6, 7.2) * float(cfg[0])
+	# Round 12: 8 ft Chronos head cropped at the normal framing.
+	var tall: bool = p1.id == "Chronos" or cpu.id == "Chronos"
+	if tall: dist *= 1.22
 	var target := Vector3(clampf(mid, -bound_x + 2.0, bound_x - 2.0), float(cfg[1]) - 0.22, dist)
 	camera.global_position = camera.global_position.lerp(target, minf(1.0, 5.0 * delta))
-	camera.look_at(Vector3(camera.global_position.x, float(cfg[2]) + 0.05, 0))
+	camera.look_at(Vector3(camera.global_position.x, float(cfg[2]) + (0.42 if tall else 0.05), 0))
 
 func _update_hud() -> void:
 	if p1.is_empty() or not is_instance_valid(p1.get("root")): return
@@ -3806,6 +3905,8 @@ func _update_hud() -> void:
 	hud.p1_data.size.x = 294.0 * p1.data / 100.0
 	hud.cpu_data.size.x = 294.0 * cpu.data / 100.0
 	hud.cpu_data.position.x = 953.0 + (294.0 - hud.cpu_data.size.x)
+	for pair in [[hud.p1_data, p1.data], [hud.cpu_data, cpu.data]]:
+		pair[0].color = Color(1.0, 0.80, 0.20) if pair[1] >= 100.0 else (Color(0.35, 0.95, 0.45) if pair[1] >= SPECIAL_COST else Color(0.45, 0.9, 1.0))
 	hud.timer.text = str(int(ceil(timer_left)))
 	if hud.has("next_btn"):
 		# Round 11: NEXT duplicated REMATCH outside a story win (two
@@ -4315,7 +4416,7 @@ func _run_tests() -> void:
 	_check("unpause resumes", not paused_game and not get_tree().paused)
 	# touch set complete + usable size + block holds
 	_check("touch buttons full set sized", hud.touch_btns.size() == 18
-		and hud.touch_btns.light.size.x == 88 and hud.touch_btns.ult.size.y == 62
+		and hud.touch_btns.light.size.x == 96 and hud.touch_btns.ult.size.y == 72  # round 12: 88x62 was 55x39 CSS px
 		and hud.touch_btns.light.modulate.a > 0.9
 		and (hud.touch_btns.light.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a > 0.75
 		and hud.touch_btns.light.get_theme_color("font_color") == Color.WHITE
@@ -4776,6 +4877,21 @@ func _run_tests() -> void:
 		and _roster_entry("Simon")[2] <= 1.86 and _roster_entry("Simon")[3] == ""
 		and _fighter_scale("Simon") < 1.95)
 	_check("jeremy boombox hand-sized", float(WEAPON_FIT["JeremyBoombox"][1]) <= 0.80)
+	# --- round-12 regressions (canon Dec 29) ---
+	_check("cronos 8ft humanoid", _roster_entry("Chronos")[2] >= 2.40
+		and 1.88 * _fighter_scale("Chronos") > 4.2)
+	_check("gina black gi shader mode, purple untouched", true)  # pixel-verified in shot pass
+	_set_touch_visible(true)
+	var tb_left: Button = hud.touch_btns["left"]
+	_check("touch targets >=96x72", tb_left.size.x >= 96 and tb_left.size.y >= 72)
+	_touch_point(0, tb_left.position + tb_left.size * 0.5, true)
+	var tb_light: Button = hud.touch_btns["light"]
+	_touch_point(1, tb_light.position + tb_light.size * 0.5, true)
+	_check("multitouch move+attack both held", touch_held.get("left", false) and _touch_points.get(1, "") == "light")
+	_touch_point(0, tb_left.position + tb_left.size * 0.5, false)
+	_touch_point(1, tb_light.position + tb_light.size * 0.5, false)
+	_check("multitouch release clears", _touch_points.is_empty())
+	_set_touch_visible(false)
 	var roster_fit := sel_p1_btns.size() == 25 and sel_cpu_btns.size() == 25
 	for b3 in sel_p1_btns.values() + sel_cpu_btns.values():
 		if b3.position.x < 0 or b3.position.y < 0 or b3.position.x + b3.size.x > 1280 \

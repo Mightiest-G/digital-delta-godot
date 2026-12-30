@@ -5,7 +5,7 @@ Promoted 2026-12-23 at Gabriel's word from `godot-port/candidate`
 backed up as `godot-digital-delta-fight-prePortPromote-20261223-1144`
 (+ matching .zip). Not published.
 
-Contents: 25-fighter roster, 10 arenas, 11 weapons (Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
+Contents: 25-fighter roster, 10 arenas, 12 weapons (Erica skinned energy blade, Gina/GinaPurple procedural gladius, Jeremy boombox, Thema/ThemaBase boards, Nate gun, Ramon mouse+tablet, Lyon sword, Pink chain, Gordan gloves, Malice blade; Simon fist fighter, no staff), Story ladder (Erica/Jeremy vs Milky→Pink→Damon→Nefarious→MaliceKing, Enter advances) / Versus (25x25) select, HP + DATA gauge HUD, combo counter,
 Delta Wave special (30 DATA, 3.0s cooldown), per-fighter named ult (100 DATA,
 startup frames, blockable/dodgeable, half refund on whiff), pattern-reading
 AI (block/dodge chance grows per attack seen, dodges/jumps/crouches specials,
@@ -25,10 +25,46 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: xvfb-run -a godot --path . -- --test   (round 11, 2026-12-29: 221 PASS / 0 FAIL)
+Test: xvfb-run -a godot --path . -- --test   (round 12, 2026-12-29: see fix-round12 log)
 Do NOT use --headless for the suite: round-9 pixel checks read the
 viewport image, which the headless dummy driver never renders (black/
 empty frame = false failures). xvfb gives a real GL framebuffer.
+Round 12 (2026-12-29, Gabriel loop twelfth fix): canon corrections —
+Gina BLACK gi base (bone-weighted shader mode 3: non-skin/non-head
+pale cloth darkened to black, white belt band kept; GinaPurple
+purple data gi untouched) + black-gi portrait cropped from the
+corrected consistency sheet; Cronos/Chronos 8 ft humanoid robot
+(roster 2.44 m, display scale 2.34, silver tint, gold ring removed,
+camera pulls back when he fights; portrait = corrected sheet, was
+tripod TV; pose wireframe cage is skin-weight stretch — measured
+rest tris clean, model/rig regen is the real fix, eye remaining);
+Simon silver-black (tint 1.55->1.34 so strap/chain stops blowing
+to bright silver, no staff) + silver portrait from sheet; Erica
+warm/golden design kept, face yaw -1.08 (face reads 3/4, hair mass
+lifted warm brown; grip evidence crop in fix-round12 folder, hands
+v53 still unpromoted — Gabriel eye), Erica portrait from sheet
+(face visible, light bg like roster); Jeremy brown kept, boombox
+hangs below guard hand with speakers to camera + material lift
+(was black lump at face). DATA bars labelled with 30/68/100 ticks,
+fill green at special-ready, gold at ult-ready. Burger Bell menu
+boards raised to y2.82 clear of fighter heads, all lines inside
+the board. Touch: 96x72 targets (was 88x62 = 55x39 CSS px on an
+800px phone) + true multitouch tracking per finger index in
+_input (hold LEFT + tap LIGHT both register; slide re-targets;
+Buttons visual-only). Web shell: WebGL context-loss recovery
+(truthful overlay, one auto-reload with loop guard, Retry after),
+persistent-storage request; SW quota evicts old dd-* caches before
+giving up on caching the new build, Range cache-miss forwards the
+range to origin (no whole-pck blob), cache-put failures surface
+the low-storage note. Ult truth: 100 DATA, 30 dmg, facing+height
+gate, half refund on whiff/dodge, ~1-2 per match (round 3/4
+economy); special 30 DATA. First load: still one ~116MB pck
+(~113MB gzip wire with wasm). Split/stream assessed, NOT done:
+per-fighter resource packs (22 fighter + 9 arena packs via
+--export-pack + HTTPRequest + load_resource_pack with progress/
+speech + user:// cache) is the feasible route but a loader
+rewrite with real regression risk; deferred as its own round
+rather than rushed into a fix pass. Repeat visits are SW-cached.
 Round 11 (2026-12-29): duplicate REMATCH gone (NEXT only on a story
 win as NEXT RIVAL; versus/loss centres REMATCH+SELECT); touch set
 dark-backed white-on-black with green edge at 96% (was 45% grey,
@@ -205,10 +241,10 @@ solid set dressing in all 10 arenas (Burger counter/menus/stools,
 Warehouse crates/shelves/data strips, Classroom solid desks +
 blackboard, crystals/pillars/hedges/benches/planters), Mali floor
 exposure pulled down, Erica/EricaCombat portrait legs repainted warm
-golden brown, Gina white gi (portrait + texture; white-gi canon),
+golden brown, Gina white gi (SUPERSEDED round 12: canon is BLACK gi base / purple data, Gabriel Dec 29 book line 135),
 Erica face yaw further toward camera, Simon bigger + upright idle
 window + green headband, Gina gladius enlarged/raised, MaliceKing
 standing Hit1 idle + raised/bigger throne sculpt, apes differentiated
 (Milky warm + cream cuffs, Simon blue-grey + headband, Mobius violet
 + shoulder orbs, scale ladder), Oscur scaled up, Chronos shard
-triangles filtered + gold clock ring.
+triangles filtered + gold clock ring (ring REMOVED round 12: Cronos is an 8ft silver humanoid robot, book line 376).
