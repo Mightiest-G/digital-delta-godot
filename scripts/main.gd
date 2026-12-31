@@ -71,7 +71,7 @@ const ARENA_CAM := {
 # board at feet. Rotations tuned from phase2 weapon sheet renders.
 const WEAPON_FIT := {
  "EricaSword":["RightHand",1.55,Vector3(0,0,0),Vector3(0,0.05,0.02)],
- "JeremyBoombox":["RightHand",0.58,Vector3(0,90,0),Vector3(0,-0.63,0.02)],  # round 14: axis trial — +Z floated it beside his head; pure -Y hangs at his waist, speakers to camera, clear of face
+ "JeremyBoombox":["RightHand",0.58,Vector3(0,90,0),Vector3(0,-0.48,0.02)],  # round 15: -0.63 hang read floating/detached; -0.48 keeps speakers to camera at waist, nearer the hand (left-hand mount hid speakers, rejected by render)
  "ThemaBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.25,0.10)],
  "ThemaYellowBoard":["Root",1.45,Vector3(0,90,0),Vector3(0,0.32,0.10)],
  "NateGun":["RightHand",0.95,Vector3(0,0,0),Vector3(0,0.10,0.06)],
@@ -206,6 +206,8 @@ var cpu: Dictionary = {}
 var hud: Dictionary = {}
 var select_layer: CanvasLayer
 var select_info: Label
+var pack_status_label: Label
+var start_btn: Button
 var hud_layer: CanvasLayer
 var sun_light: DirectionalLight3D
 var fill_light: OmniLight3D
@@ -477,6 +479,7 @@ func _claim_preloads() -> void:
 			_preload_requested.erase(path)
 func _preload_matchup() -> void:
 	_claim_preloads()
+	_ensure_packs()  # round 15: stream selected fighter/arena packs
 	# Warm ONLY the selected matchup. The old code threaded-requested all
 	# 25 fighters (~147 MB) at boot; the web export is single-threaded
 	# (variant/thread_support=false), so those loads decode on the main
@@ -498,6 +501,130 @@ func _preload_matchup() -> void:
 		if not _preload_requested.has(path) and ResourceLoader.exists(path):
 			_preload_requested[path] = true
 			ResourceLoader.load_threaded_request(path)
+
+# ---------- streamed packs (round 15 split) ----------
+# Initial download is the base pack only (select screen, portraits,
+# audio, weapons, procedural Burger Bell). Fighter/arena GLBs ship
+# as per-fighter/per-arena .pck packs streamed on select: manifest
+# (packs/manifest.json, no-cache) names hash-versioned immutable
+# pack files; downloads land in user://packs and load via
+# load_resource_pack. Repeat visits: SW cache + user:// copy, no
+# re-download. Failure: status + spoken retry, picks stay changeable,
+# START retries — never a soft-lock. Desktop/dev: GLBs already in
+# res://, packs are ready instantly (tests stay deterministic).
+var pack_manifest := {}
+var pack_state := {}  # name -> loading|ready|failed
+var pack_http := {}  # name -> HTTPRequest
+var pack_pending_start := false
+var pack_manifest_loading := false
+func _pack_name_fighter(id: String) -> String: return "fighter-" + id
+func _pack_name_arena(id: String) -> String: return "arena-" + id
+func _matchup_packs() -> Array:
+	var names: Array = [_pack_name_fighter(sel_p1)]
+	if sel_cpu != sel_p1: names.append(_pack_name_fighter(sel_cpu))
+	if ARENAS[sel_arena][0] != "BurgerBell": names.append(_pack_name_arena(ARENAS[sel_arena][0]))
+	return names
+func _pack_resource_path(name: String) -> String:
+	if name.begins_with("fighter-"): return _fighter_path(name.trim_prefix("fighter-"))
+	return "res://assets/port/arenas/%s.glb" % name.trim_prefix("arena-")
+func _pack_ready(name: String) -> bool:
+	return pack_state.get(name, "") == "ready" or ResourceLoader.exists(_pack_resource_path(name))
+func _packs_ready() -> bool:
+	for n in _matchup_packs():
+		if not _pack_ready(n): return false
+	return true
+func _web_base() -> String:
+	if OS.has_feature("web"):
+		var href := str(JavaScriptBridge.eval("window.location.href"))
+		return href.substr(0, href.rfind("/") + 1)
+	return ""
+func _set_pack_status(text: String) -> void:
+	if pack_status_label: pack_status_label.text = text
+	if start_btn:
+		start_btn.text = "START FIGHT" if _packs_ready() else ("RETRY LOAD" if text.contains("failed") else "LOADING...")
+func _ensure_packs() -> void:
+	for n in _matchup_packs():
+		if _pack_ready(n): pack_state[n] = "ready"
+	if _packs_ready():
+		_set_pack_status("Ready.")
+		if pack_pending_start:
+			pack_pending_start = false
+			_start_fight()
+		return
+	if not OS.has_feature("web"):
+		# Desktop without local GLBs: try sibling web-build packs.
+		for n in _matchup_packs():
+			if _pack_ready(n): continue
+			var local := ProjectSettings.globalize_path("res://../web-build/packs/%s.pck" % n)
+			if FileAccess.file_exists(local) and ProjectSettings.load_resource_pack(local):
+				pack_state[n] = "ready"
+		if _packs_ready():
+			_set_pack_status("Ready.")
+			if pack_pending_start:
+				pack_pending_start = false
+				_start_fight()
+			return
+		_set_pack_status("Pack files missing locally. Build packs first.")
+		return
+	if pack_manifest.is_empty():
+		if pack_manifest_loading: return
+		pack_manifest_loading = true
+		_set_pack_status("Loading pack list...")
+		var http := HTTPRequest.new(); add_child(http)
+		http.request_completed.connect(_on_manifest_done.bind(http))
+		if http.request(_web_base() + "packs/manifest.json") != OK:
+			pack_manifest_loading = false
+			_pack_failed("manifest")
+		return
+	for n in _matchup_packs():
+		if _pack_ready(n) or pack_state.get(n, "") == "loading": continue
+		_download_pack(n)
+func _on_manifest_done(result: int, code: int, _h: PackedStringArray, body: PackedByteArray, http: HTTPRequest) -> void:
+	pack_manifest_loading = false
+	http.queue_free()
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
+		_pack_failed("manifest"); return
+	var parsed = JSON.parse_string(body.get_string_from_utf8())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		_pack_failed("manifest"); return
+	pack_manifest = parsed
+	_ensure_packs()
+func _download_pack(name: String) -> void:
+	var entry: Dictionary = pack_manifest.get(name, {})
+	if entry.is_empty():
+		_pack_failed(name); return
+	DirAccess.make_dir_recursive_absolute("user://packs")
+	var dest := "user://packs/" + str(entry.file)
+	if FileAccess.file_exists(dest):
+		var f := FileAccess.open(dest, FileAccess.READ)
+		if f and f.get_length() == int(entry.bytes):
+			f.close()
+			if ProjectSettings.load_resource_pack(dest):
+				pack_state[name] = "ready"; _ensure_packs(); return
+	pack_state[name] = "loading"
+	_set_pack_status("Downloading %s (%.1f MB)..." % [name, float(entry.wire_bytes) / 1048576.0])
+	_speak("Downloading %s." % name.replace("-", " "))
+	var http := HTTPRequest.new(); add_child(http)
+	http.download_file = dest
+	pack_http[name] = http
+	http.request_completed.connect(_on_pack_done.bind(name, http))
+	if http.request(_web_base() + "packs/" + str(entry.file)) != OK:
+		_pack_failed(name)
+func _on_pack_done(result: int, code: int, _h: PackedStringArray, _b: PackedByteArray, name: String, http: HTTPRequest) -> void:
+	pack_http.erase(name)
+	http.queue_free()
+	var entry: Dictionary = pack_manifest.get(name, {})
+	var dest := "user://packs/" + str(entry.get("file", ""))
+	if result != HTTPRequest.RESULT_SUCCESS or code != 200 or not ProjectSettings.load_resource_pack(dest):
+		_pack_failed(name); return
+	pack_state[name] = "ready"
+	_speak("%s ready." % name.replace("-", " "))
+	_ensure_packs()
+func _pack_failed(name: String) -> void:
+	pack_state[name] = "failed"
+	pack_pending_start = false
+	_set_pack_status("Download failed (%s). Check connection, press START to retry, or change pick." % name)
+	_speak("Download failed for %s. Press start to retry, or change your pick." % name.replace("-", " "), true)
 
 func _fighter_scale(id: String) -> float:
 	# Display height = roster height x1.8 (shipped Erica 2.945m / Gina 2.948m).
@@ -1226,6 +1353,7 @@ func _make_fighter(id: String, pos: Vector3, is_player: bool) -> Dictionary:
 	_add_accessory(f)
 	_ground_fighter(f)
 	_mount_weapon(f)
+	_add_erica_ik(f)
 	_play(f, "idle")
 	f.ground_cur = f.ground_target  # spawn already grounded, no slide-in
 	f.model.position.y = f.ground_cur
@@ -1300,6 +1428,13 @@ void fragment() {
 		// shoulder weights), so head_w alone left a black mass framing
 		// her face. Upper-body near-black texels lift too; the green
 		// dress and boots are never near-black at that height.
+		// Round 15 hair alpha trim: thin the fringe/head hair mass
+		// (strand-cell discard) so the face reads through it; warm
+		// brown lift below keeps remaining hair canon-coloured.
+		if (lum < 0.16 && head_w > 0.55 && local_y > 1.58) {
+			float cell = fract(sin(dot(floor(UV * 420.0), vec2(12.9898, 78.233))) * 43758.5453);
+			if (cell < 0.25) discard;
+		}
 		if (lum < 0.14 && (head_w > 0.45 || local_y > 1.02)) {
 			vec3 hair = vec3(0.38, 0.23, 0.12) * (0.62 + lum * 3.4);
 			float hw2 = max(smoothstep(0.45, 0.85, head_w), smoothstep(1.02, 1.30, local_y) * 0.85);
@@ -1326,7 +1461,7 @@ void fragment() {
 		// mottled white midriff. Blonde is forced on head-weighted
 		// pale texels + the dark ponytail above the shoulders, and
 		// the belt band narrows to the actual waist.
-		if (head_w > 0.40 && face_w < 0.35 && lum > 0.42 && col.r > col.b + 0.03) {  // round 14: blonde rule painted her face gold (mask-like)
+		if (head_w > 0.40 && face_w < 0.15 && lum > 0.42 && col.r > col.b + 0.03) {  // round 15: face_w<0.35 still gold-painted face patches; fringe only
 			col = vec3(0.88, 0.70, 0.36) * clamp(0.45 + lum * 0.75, 0.55, 1.10);
 			lum = dot(col, vec3(0.299, 0.587, 0.114));
 		} else if (local_y > 1.22 && lum < 0.22 && skin_w < 0.60 && head_w < 0.40) {
@@ -1344,7 +1479,7 @@ void fragment() {
 	// Round 13: face texels in shadow fell under the 0.40 gate and
 	// mottled pale/brown; head-weighted skin gates lower. Blonde
 	// hair (mode 3, lum > 0.62 warm) never gates to skin.
-	if (skin_mode == 0 || skin_mode == 3) gate = lum > (face_w > 0.45 ? 0.16 : (head_w > 0.50 ? 0.24 : 0.40)) && col.r > col.b + 0.05 && col.r >= col.g - 0.04 && !(skin_mode == 3 && head_w > 0.40 && face_w < 0.35 && lum > 0.62);
+	if (skin_mode == 0 || skin_mode == 3) gate = lum > (face_w > 0.45 ? 0.16 : (head_w > 0.50 ? 0.24 : 0.40)) && col.r > col.b + 0.05 && col.r >= col.g - 0.04 && !(skin_mode == 3 && head_w > 0.40 && face_w < 0.15 && lum > 0.62);
 	// Thema: gold armor/trim is r>>b (even pale gold trim b < 0.48*r);
 	// brown skin keeps b > 0.48*r. Metallic armor
 	// never recolours either (round 8: her arm armor went brown).
@@ -1584,6 +1719,36 @@ func _bone_attach(f: Dictionary, bone_suffix: String) -> Node3D:
 			skel.add_child(attach)
 			return attach
 	return null
+
+func _add_erica_ik(f: Dictionary) -> void:
+	# Round 15: left-hand IK onto the tsuka (no regen, hands v53
+	# unpromoted — this is arm placement only, fingers unchanged).
+	# Target rides the RightHand bone, offset down-grip; influence
+	# 0.65 so combo swings keep their authored motion.
+	if f.id != "Erica": return
+	var skel := _find_skeleton(f.model)
+	if not skel: return
+	var names := {}
+	for i in skel.get_bone_count():
+		var bn := skel.get_bone_name(i)
+		for suf in ["LeftArm", "LeftHand", "RightHand"]:
+			if bn.ends_with(suf): names[suf] = bn
+	if names.size() < 3: return
+	var attach := _bone_attach(f, "RightHand")
+	if not attach: return
+	var target := Node3D.new()
+	target.name = "TsukaTarget"
+	target.position = Vector3(0, -0.09, 0.02)
+	attach.add_child(target)
+	var ik := SkeletonIK3D.new()
+	ik.name = "LeftHandTsukaIK"
+	ik.root_bone = names["LeftArm"]
+	ik.tip_bone = names["LeftHand"]
+	ik.influence = 0.65
+	ik.max_iterations = 16
+	skel.add_child(ik)
+	ik.target_node = ik.get_path_to(target)
+	ik.start()
 
 func _add_accessory(f: Dictionary) -> void:
 	# Round 4: Milky/Mobius/Simon read as the same ape. Distinct
@@ -1847,6 +2012,15 @@ func _update_board(f: Dictionary, delta: float, snap := false) -> void:
 
 func _process(delta: float) -> void:
 	if exiting: return
+	if not pack_http.is_empty() and pack_status_label:
+		var got := 0; var total := 0
+		for n in pack_http:
+			var h: HTTPRequest = pack_http[n]
+			got += h.get_downloaded_bytes()
+			total += int(pack_manifest.get(n, {}).get("wire_bytes", 0))
+		if total > 0:
+			pack_status_label.text = "Downloading... %d%% (%.1f of %.1f MB)" % [
+				clampi(int(100.0 * got / total), 0, 100), got / 1048576.0, total / 1048576.0]
 	if pending_speech != "":
 		var _now := Time.get_ticks_msec() / 1000.0
 		if _now - pending_speech_at > 5.0:
@@ -2416,6 +2590,8 @@ func _toggle_pause() -> void:
 	_flush_input()
 var sel_portrait_p1: TextureRect
 var sel_portrait_cpu: TextureRect
+var sel_portrait_btn_p1: Button
+var sel_portrait_btn_cpu: Button
 var sel_story_btn: Button
 var sel_util_btns := {}
 func _portrait_path(id: String) -> String:
@@ -2450,11 +2626,13 @@ func _build_select() -> void:
 	sel_story_btn = Button.new(); sel_story_btn.text = "STORY"
 	sel_story_btn.position = Vector2(180, 68); sel_story_btn.size = Vector2(380, 42)
 	sel_story_btn.add_theme_font_size_override("font_size", 18)
+	sel_story_btn.set_meta("speak_text", "Story mode")
 	sel_story_btn.pressed.connect(func() -> void: _set_game_mode("Story"))
 	select_layer.add_child(sel_story_btn); sel_mode_btns["Story"] = sel_story_btn
 	var versus_btn := Button.new(); versus_btn.text = "VERSUS"
 	versus_btn.position = Vector2(700, 68); versus_btn.size = Vector2(380, 42)
 	versus_btn.add_theme_font_size_override("font_size", 18)
+	versus_btn.set_meta("speak_text", "Versus mode")
 	versus_btn.pressed.connect(func() -> void: _set_game_mode("Versus"))
 	select_layer.add_child(versus_btn); sel_mode_btns["Versus"] = versus_btn
 	_label(select_layer, Vector2(30, 112), 20, "PLAYER 1")
@@ -2483,22 +2661,51 @@ func _build_select() -> void:
 	sel_portrait_cpu.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sel_portrait_cpu.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	select_layer.add_child(sel_portrait_cpu)
+	# Round 15 portrait tap targets: roster buttons are 162x38 in a
+	# 1280x720 layout (~11px tall on a phone). The portraits are
+	# the big target now: tap P1 portrait = next P1 fighter, tap
+	# CPU portrait = next opponent, 164x164 each, spoken on focus
+	# and on pick (same line, deduped). Transparent, gold focus ring.
+	for spec in [[110, true], [294, false]]:
+		var pb := Button.new()
+		pb.position = Vector2(558, spec[0] - 3); pb.size = Vector2(164, 164)
+		pb.text = ""
+		var empty := StyleBoxEmpty.new()
+		pb.add_theme_stylebox_override("normal", empty)
+		pb.add_theme_stylebox_override("hover", empty)
+		pb.add_theme_stylebox_override("pressed", empty)
+		var ring := StyleBoxFlat.new()
+		ring.bg_color = Color(0, 0, 0, 0)
+		ring.border_color = Color(1.0, 0.85, 0.25)
+		ring.set_border_width_all(3)
+		pb.add_theme_stylebox_override("focus", ring)
+		var is_p1: bool = spec[1]
+		pb.pressed.connect(func() -> void: _cycle_pick(is_p1, 1))
+		select_layer.add_child(pb)
+		if is_p1: sel_portrait_btn_p1 = pb
+		else: sel_portrait_btn_cpu = pb
 	for i in ROSTER.size():
 		var id: String = ROSTER[i][0]
 		var b1 := Button.new(); b1.text = ROSTER[i][1]
 		b1.position = Vector2(30 + (i % 3) * 168, 136 + (i / 3) * 40); b1.size = Vector2(162, 38)
 		b1.add_theme_font_size_override("font_size", 16)
+		b1.set_meta("speak_text", "Player 1 " + ROSTER[i][1])  # round 15: focus == press line, deduped
 		b1.pressed.connect(func() -> void: _pick_p1(id))
 		select_layer.add_child(b1); sel_p1_btns[id] = b1
 		var b2 := Button.new(); b2.text = ROSTER[i][1]
 		b2.position = Vector2(750 + (i % 3) * 168, 136 + (i / 3) * 40); b2.size = Vector2(162, 38)
 		b2.add_theme_font_size_override("font_size", 16)
+		b2.set_meta("speak_text", "Opponent " + ROSTER[i][1])
 		b2.pressed.connect(func() -> void: _pick_cpu(id))
 		select_layer.add_child(b2); sel_cpu_btns[id] = b2
 	select_info = _label(select_layer, Vector2(290, 498), 24, "")
 	select_info.size = Vector2(700, 30)
 	select_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var start := Button.new(); start.text = "START FIGHT"
+	pack_status_label = _label(select_layer, Vector2(290, 470), 17, "")
+	pack_status_label.size = Vector2(700, 24)
+	pack_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pack_status_label.add_theme_color_override("font_color", Color(0.65, 0.95, 1.0))
+	var start := Button.new(); start.text = "START FIGHT"; start_btn = start
 	start.position = Vector2(520, 526); start.size = Vector2(240, 48)
 	start.add_theme_font_size_override("font_size", 20)
 	start.pressed.connect(_start_fight)
@@ -2511,6 +2718,7 @@ func _build_select() -> void:
 		ab.position = Vector2(30 + (i % 5) * 248, 574 + (i / 5) * 38); ab.size = Vector2(240, 36)
 		ab.add_theme_font_size_override("font_size", 16)
 		var idx := i
+		ab.set_meta("speak_text", "Arena " + ARENAS[idx][1])
 		ab.pressed.connect(func() -> void: sel_arena = idx; _save_settings(); _preload_matchup(); _sfx_named("ui_pick_arena", -9.0); _refresh_select(); _speak("Arena " + ARENAS[idx][1]))
 		select_layer.add_child(ab); sel_arena_btns.append(ab)
 	# Utility row: touch/mouse access to 2P, speech, help, touch controls
@@ -2529,10 +2737,10 @@ func _build_select() -> void:
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# Screen-reader / keyboard: every select button speaks on focus.
 	# No initial grab_focus: it spoke "START FIGHT" at boot unprompted.
-	for b in sel_p1_btns.values() + sel_cpu_btns.values() + sel_arena_btns + sel_mode_btns.values() + sel_util_btns.values() + [start]:
+	for b in sel_p1_btns.values() + sel_cpu_btns.values() + sel_arena_btns + sel_mode_btns.values() + sel_util_btns.values() + [start, sel_portrait_btn_p1, sel_portrait_btn_cpu]:
 		var btn: Button = b
 		btn.focus_mode = Control.FOCUS_ALL
-		btn.focus_entered.connect(func() -> void: _speak(btn.text))
+		btn.focus_entered.connect(func() -> void: _speak(str(btn.get_meta("speak_text", btn.text))))
 	_refresh_select()
 
 func _select_util(act: String) -> void:
@@ -2600,6 +2808,14 @@ func _refresh_select() -> void:
 	if sel_portrait_cpu and ResourceLoader.exists(_portrait_path(sel_cpu)):
 		sel_portrait_cpu.texture = load(_portrait_path(sel_cpu))
 		sel_portrait_cpu.modulate = _portrait_modulate(sel_cpu)
+	if sel_portrait_btn_p1:
+		sel_portrait_btn_p1.set_meta("speak_text",
+			"Player 1 portrait, %s. Activate to change fighter." % _roster_entry(sel_p1)[1])
+		sel_portrait_btn_p1.tooltip_text = "Tap: next Player 1 fighter"
+	if sel_portrait_btn_cpu:
+		sel_portrait_btn_cpu.set_meta("speak_text",
+			"Opponent portrait, %s. Activate to change opponent." % _roster_entry(sel_cpu)[1])
+		sel_portrait_btn_cpu.tooltip_text = "Tap: next opponent"
 	if sel_story_btn:
 		sel_story_btn.text = "STORY (vs %s, %d/5)" % [
 			_roster_entry(STORY_LADDER[clampi(story_stage, 0, STORY_LADDER.size() - 1)])[1],
@@ -2627,6 +2843,16 @@ func _refresh_select() -> void:
 		else: _style_button(sel_mode_btns[m], Color(0.13, 0.14, 0.18), Color(0.85, 0.87, 0.92))
 
 func _start_fight() -> void:
+	if mode == "select" and not _packs_ready():
+		# Streamed packs not in yet: wait with truthful status, or
+		# retry a failed download. Never start into missing GLBs.
+		for n in _matchup_packs():
+			if pack_state.get(n, "") == "failed": pack_state.erase(n)
+		pack_pending_start = true
+		_set_pack_status("Loading fighters and arena...")
+		_speak("Loading fighters and arena.", true)
+		_ensure_packs()
+		return
 	paused_game = false; get_tree().paused = false
 	_flush_input()
 	if game_mode == "Story":
@@ -3065,11 +3291,20 @@ var pending_speech := ""
 var pending_speech_at := -10.0
 func _speak(text: String, assertive := false) -> void:
 	if text == "": return
+	# Round 15: speech off means silent. The old path still logged
+	# the line as spoken (last_spoken/spoken_log) and left a pending
+	# line that could speak stale after toggling back on.
+	if not speech_on:
+		pending_speech = ""
+		return
 	var now := Time.get_ticks_msec() / 1000.0
+	# Round 15: exact-duplicate dedupe applies in test mode too, so
+	# the focus-then-press double announcement (focus speaks
+	# "Player 1 Erica", press spoke it again) is one line, and the
+	# suite can assert it. Throttle/coalesce stays live-only:
+	# non-assertive lines speak at most every 2.8 s; newer replaces older.
+	if not assertive and text == last_spoken and now - last_speech_at < 5.0: return
 	if not assertive and not test_mode:
-		# Throttle/coalesce: 40-52 lines/match talked over BGM/SFX.
-		# Non-assertive lines speak at most every 2.8 s; newer replaces older.
-		if text == last_spoken and now - last_speech_at < 5.0: return
 		if now - last_speech_at < 2.8:
 			pending_speech = text; pending_speech_at = now; return
 	pending_speech = ""
@@ -3078,7 +3313,7 @@ func _speak(text: String, assertive := false) -> void:
 	spoken_log.append(text)
 	if spoken_log.size() > 40: spoken_log.pop_front()
 	print("PORT_SPEAK ", text)
-	if test_mode or not speech_on: return
+	if test_mode: return
 	if OS.has_feature("web"):
 		var js := "window.ddAnnounce && window.ddAnnounce(%s, %s)" % [JSON.stringify(text), "true" if assertive else "false"]
 		JavaScriptBridge.eval(js)
@@ -3099,11 +3334,14 @@ func _status_readout() -> String:
 	return "%s %d health, %d data. %s %d health, %d data, %d meters %s. Round %d, score %d to %d, %d seconds left. J light, K heavy, B block, C dodge, S crouch, F throw, L special at 30 data, U ult at 100, P pause, R restart, Escape select." % [_roster_entry(sel_p1)[1], int(round(p1.hp)), int(p1.data), _roster_entry(sel_cpu)[1], int(round(cpu.hp)), int(cpu.data), int(round(absf(gap))), side, round_num, p1_rounds, cpu_rounds, int(ceil(timer_left))]
 func _toggle_speech() -> void:
 	speech_on = not speech_on; _save_settings()
+	pending_speech = ""  # round 15: never speak a pre-toggle line late
 	if speech_on:
 		_speak("Speech on. " + (_select_summary() if mode == "select" else _status_readout()), true)
 	else:
 		# say it before going quiet
 		last_spoken = "Speech off. Press T to turn speech on."
+		last_speech_at = Time.get_ticks_msec() / 1000.0
+		spoken_log.append(last_spoken)
 		print("PORT_SPEAK ", last_spoken)
 		if OS.has_feature("web") and not test_mode:
 			JavaScriptBridge.eval("window.ddAnnounce && window.ddAnnounce('Speech off. Press T to turn speech on.', true)")
@@ -4017,6 +4255,35 @@ func _lum_at(img: Image, world: Vector3) -> float:
 			total += 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 	return total / 25.0
 
+func _bone_world_pos(f: Dictionary, suffix: String) -> Vector3:
+	var skel := _find_skeleton(f.model)
+	if not skel: return Vector3.ZERO
+	for i in skel.get_bone_count():
+		if skel.get_bone_name(i).ends_with(suffix):
+			return skel.global_transform * skel.get_bone_global_pose(i).origin
+	return Vector3.ZERO
+
+func _crop_stats(img: Image, center: Vector2, half: int) -> Dictionary:
+	# Round 15 pixel evidence: colour-class fractions in a crop, so
+	# face/grip/canon checks assert rendered pixels, not constants.
+	var n := 0; var warm := 0; var green := 0; var blonde := 0
+	var black := 0; var white := 0; var silver := 0
+	for y in range(maxi(0, int(center.y) - half), mini(img.get_height(), int(center.y) + half)):
+		for x in range(maxi(0, int(center.x) - half), mini(img.get_width(), int(center.x) + half)):
+			var c := img.get_pixel(x, y)
+			var lum := 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+			n += 1
+			if c.r > c.b + 0.06 and c.r >= c.g and lum > 0.12 and lum < 0.80: warm += 1
+			if c.g > c.r + 0.18 and c.g > c.b + 0.10 and c.g > 0.35: green += 1
+			if c.r > 0.45 and c.g > 0.32 and c.b < c.r - 0.18 and lum > 0.35: blonde += 1
+			if lum < 0.10: black += 1
+			if lum > 0.82 and absf(c.r - c.b) < 0.08: white += 1
+			if lum > 0.45 and absf(c.r - c.b) < 0.18 and absf(c.g - c.b) < 0.18: silver += 1
+	if n == 0: return {"warm": 0.0, "green": 0.0, "blonde": 0.0, "black": 0.0, "white": 0.0, "silver": 0.0}
+	return {"warm": float(warm) / n, "green": float(green) / n,
+		"blonde": float(blonde) / n, "black": float(black) / n,
+		"white": float(white) / n, "silver": float(silver) / n}
+
 func _save_shot(path: String) -> void:
 	await get_tree().create_timer(0.5).timeout
 	_update_hud()
@@ -4573,7 +4840,7 @@ func _run_tests() -> void:
 		and absf(float(p1.ground_target)) < 0.25)
 	_check("gina gladius mounted", cpu.weapon != null)
 	# speech throttle coalesces non-assertive lines
-	test_mode = false; speech_on = false
+	test_mode = false; speech_on = true  # round 15: was speech_on=false, which encoded the silent-log bug
 	last_speech_at = Time.get_ticks_msec() / 1000.0
 	pending_speech = ""
 	_speak("throttled line")
@@ -5038,7 +5305,8 @@ func _run_tests() -> void:
 	_check("weapons 11 no staff remnant", WEAPONS.size() == 11 and not ("SimonStaff" in WEAPONS))
 	_check("jeremy boombox waist hang", float(WEAPON_FIT["JeremyBoombox"][1]) <= 0.62
 		and absf((WEAPON_FIT["JeremyBoombox"][3] as Vector3).z) < 0.05
-		and (WEAPON_FIT["JeremyBoombox"][3] as Vector3).y < -0.55)
+		and (WEAPON_FIT["JeremyBoombox"][3] as Vector3).y < -0.40
+		and (WEAPON_FIT["JeremyBoombox"][3] as Vector3).y > -0.55)  # round 15: -0.63 floated, -0.48 nearer hand
 	_set_touch_visible(true)
 	var ub: Button = hud.touch_btns["back"]
 	var utility_hit := _touch_hit(ub.position + Vector2(-7, 26)) == "back"
@@ -5050,6 +5318,145 @@ func _run_tests() -> void:
 	for dl2 in hud.data_labels:
 		if dl2.position.x < 30 or dl2.position.x + dl2.size.x > 1250 or dl2.position.y < 76: data_ok = false
 	_check("data labels inset not clipped", data_ok)
+	# --- round-15 regressions ---
+	# Speech: off is silent (no log, no stale pending), focus+press
+	# same line speaks once.
+	speech_on = true; spoken_log.clear(); last_spoken = ""; last_speech_at = -10.0
+	_speak("Player 1 Erica")
+	_speak("Player 1 Erica")  # press right after focus
+	_check("speech focus+press deduped", spoken_log.size() == 1)
+	pending_speech = "stale line"
+	speech_on = false
+	_speak("should not speak")
+	_check("speech off silent, pending cleared",
+		spoken_log.size() == 1 and pending_speech == "" and last_spoken == "Player 1 Erica")
+	speech_on = true
+	# Portrait tap targets: 164x164, tap cycles the pick, spoken meta.
+	game_mode = "Versus"; sel_p1 = "Erica"; sel_cpu = "Simon"; _refresh_select()
+	_check("portrait tap targets 164 + spoken",
+		sel_portrait_btn_p1.size == Vector2(164, 164)
+		and sel_portrait_btn_cpu.size == Vector2(164, 164)
+		and str(sel_portrait_btn_p1.get_meta("speak_text", "")).contains("Erica"))
+	sel_portrait_btn_p1.pressed.emit()
+	var portrait_cycled: bool = sel_p1 == "EricaCombat"
+	sel_portrait_btn_cpu.pressed.emit()
+	_check("portrait tap cycles picks", portrait_cycled and sel_cpu != "Simon")
+	sel_p1 = "Erica"; sel_cpu = "Simon"; _refresh_select()
+	# Freeze process/physics for pixel sections: live camera/AI
+	# moved fighters out of the close-up crops (menu boards filled
+	# the head crop, blonde 0.51). Probe harness does the same.
+	set_process(false); set_physics_process(false)
+	camera.near = 0.05  # close-up crops: default near plane clipped Gina/Jeremy torsos
+	# Erica face/grip rendered pixels (close-up right side, idle +
+	# combo): warm face/hair mass readable, green blade at the
+	# hand, blade green kept out of the head crop (clearance).
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4; game_mode = "Versus"
+	_start_fight()
+	await get_tree().create_timer(0.3).timeout
+	set_process(false); set_physics_process(false)
+	hud_layer.visible = false
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(7, 0, 0)
+	p1.facing = 1.0; p1.root.rotation.y = _face_yaw(p1)
+	p1.model.scale = Vector3.ONE * float(p1.base_scale)  # AI crouch scale (0.62y) persisted into crops
+	_play_named(p1, p1.map.idle, 0.0, 0.0, true); p1.anim.seek(0.8, true); p1.anim.speed_scale = 0.0  # force: _play idle early-returns, AI pose curled the crop
+	camera.global_position = Vector3(0.35, 2.75, 2.2); camera.look_at(Vector3(0, 2.45, 0))
+	await get_tree().process_frame; await get_tree().process_frame
+	camera.global_position = Vector3(0.35, 2.75, 2.2); camera.look_at(Vector3(0, 2.45, 0))
+	await get_tree().process_frame
+	var eimg := get_viewport().get_texture().get_image()
+	var e_head := _crop_stats(eimg, camera.unproject_position(_bone_world_pos(p1, "Head")), 70)
+	var e_hand := _crop_stats(eimg, camera.unproject_position(_bone_world_pos(p1, "RightHand")), 80)
+	print("PORT r15 erica head=", e_head, " hand=", e_hand)
+	_check("erica face warm readable, blade clear of head crop",
+		float(e_head.warm) > 0.25 and float(e_head.green) < 0.10)
+	_check("erica grip hand on green blade", float(e_hand.green) > 0.05 and float(e_hand.warm) > 0.08)
+	# Gina canon pixels: blonde hair + warm face, black gi, white belt.
+	set_process(true); set_physics_process(true)
+	sel_p1 = "Gina"; sel_cpu = "Chronos"; _start_fight()
+	await get_tree().create_timer(0.3).timeout
+	set_process(false); set_physics_process(false)
+	hud_layer.visible = false
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(7, 0, 0)
+	p1.facing = 1.0; p1.root.rotation.y = _face_yaw(p1)
+	p1.model.scale = Vector3.ONE * float(p1.base_scale)  # AI crouch scale (0.62y) persisted into crops
+	_play_named(p1, p1.map.idle, 0.0, 0.0, true); p1.anim.seek(0.8, true); p1.anim.speed_scale = 0.0  # force: _play idle early-returns, AI pose curled the crop
+	camera.global_position = Vector3(0.35, 2.75, 2.4); camera.look_at(Vector3(0, 2.3, 0))
+	await get_tree().process_frame; await get_tree().process_frame
+	camera.global_position = Vector3(0.35, 2.75, 2.4); camera.look_at(Vector3(0, 2.3, 0))
+	await get_tree().process_frame
+	var gimg := get_viewport().get_texture().get_image()
+	var g_head := _crop_stats(gimg, camera.unproject_position(_bone_world_pos(p1, "Head")), 70)
+	var g_hips := _crop_stats(gimg, camera.unproject_position(_bone_world_pos(p1, "Hips")), 90)
+	print("PORT r15 gina head=", g_head, " hips=", g_hips, " headpos=", _bone_world_pos(p1, "Head"), " headpx=", camera.unproject_position(_bone_world_pos(p1, "Head")), " root=", p1.root.position, " modely=", p1.model.position.y, " cam=", camera.global_position, " fov=", camera.fov)
+	_check("gina blonde hair + warm face pixels",
+		float(g_head.blonde) > 0.08 and float(g_head.warm) > 0.12)
+	_check("gina black gi + white belt pixels",
+		float(g_hips.black) > 0.12 and float(g_hips.white) > 0.02)
+	# Chronos solid silver 8ft: rendered height + silver pixels.
+	set_process(true); set_physics_process(true)
+	sel_p1 = "Chronos"; sel_cpu = "Gina"; sel_arena = 7; _start_fight()
+	await get_tree().create_timer(0.3).timeout
+	set_process(false); set_physics_process(false)
+	hud_layer.visible = false
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(7, 0, 0)
+	p1.facing = 1.0; p1.root.rotation.y = _face_yaw(p1)
+	p1.model.scale = Vector3.ONE * float(p1.base_scale)  # AI crouch scale (0.62y) persisted into crops
+	_play_named(p1, p1.map.idle, 0.0, 0.0, true); p1.anim.seek(0.8, true); p1.anim.speed_scale = 0.0  # force: _play idle early-returns, AI pose curled the crop
+	camera.global_position = Vector3(0, 2.4, 6.4); camera.look_at(Vector3(0, 2.0, 0))
+	await get_tree().process_frame; await get_tree().process_frame
+	camera.global_position = Vector3(0, 2.4, 6.4); camera.look_at(Vector3(0, 2.0, 0))
+	await get_tree().process_frame
+	var cimg := get_viewport().get_texture().get_image()
+	var c_mid := _crop_stats(cimg, Vector2(640, 360), 180)
+	var c_aabb := _model_aabb(p1.model)
+	print("PORT r15 chronos mid=", c_mid, " aabb_h=", c_aabb.size.y)
+	_check("chronos solid silver 8ft rendered",
+		c_aabb.size.y > 3.6 and float(c_mid.silver) > 0.03)
+	# Jeremy brown face + boombox mount not floating far from hand.
+	set_process(true); set_physics_process(true)
+	sel_p1 = "Jeremy"; sel_cpu = "Gina"; sel_arena = 4; _start_fight()
+	await get_tree().create_timer(0.3).timeout
+	set_process(false); set_physics_process(false)
+	hud_layer.visible = false
+	p1.root.position = Vector3(0, 0.05, 0); cpu.root.position = Vector3(7, 0, 0)
+	p1.facing = 1.0; p1.root.rotation.y = _face_yaw(p1)
+	p1.model.scale = Vector3.ONE * float(p1.base_scale)  # AI crouch scale (0.62y) persisted into crops
+	_play_named(p1, p1.map.idle, 0.0, 0.0, true); p1.anim.seek(0.8, true); p1.anim.speed_scale = 0.0  # force: _play idle early-returns, AI pose curled the crop
+	camera.global_position = Vector3(0.35, 2.75, 2.6); camera.look_at(Vector3(0, 2.2, 0))
+	await get_tree().process_frame; await get_tree().process_frame
+	camera.global_position = Vector3(0.35, 2.75, 2.6); camera.look_at(Vector3(0, 2.2, 0))
+	await get_tree().process_frame
+	var jimg := get_viewport().get_texture().get_image()
+	var j_head := _crop_stats(jimg, camera.unproject_position(_bone_world_pos(p1, "Head")), 70)
+	var bb_aabb := _model_aabb(p1.weapon)
+	var bb_center := bb_aabb.position + bb_aabb.size * 0.5
+	var hand_dist := _bone_world_pos(p1, "RightHand").distance_to(bb_center)
+	var lhand_dist := _bone_world_pos(p1, "LeftHand").distance_to(bb_center)
+	print("PORT r15 jeremy headpos=", _bone_world_pos(p1, "Head"), " headpx=", camera.unproject_position(_bone_world_pos(p1, "Head")), " root=", p1.root.position, " modely=", p1.model.position.y, " cam=", camera.global_position, " fov=", camera.fov, " head=", j_head, " bb_center=", bb_center,
+		" hand_dist=", hand_dist, " lhand_dist=", lhand_dist)
+	_check("jeremy brown face pixels, boombox at waist not face",
+		float(j_head.warm) > 0.10 and bb_center.y > 1.2 and bb_center.y < 2.2
+		and hand_dist < 0.40)  # round 15: was 0.476 detached
+	# Streamed packs + IK (round 15 add-on): mapping truthful,
+	# local GLBs ready, Erica left-hand IK node present.
+	_check("pack names map to resources",
+		_pack_name_fighter("Gina") == "fighter-Gina"
+		and _pack_resource_path("fighter-Gina") == "res://assets/gina.glb"
+		and _pack_resource_path("arena-MaliCavern") == "res://assets/port/arenas/MaliCavern.glb"
+		and _pack_ready("fighter-Erica") and _pack_ready("arena-MaliCavern"))
+	sel_p1 = "Erica"; sel_cpu = "Simon"; sel_arena = 4
+	_check("matchup packs exclude procedural BurgerBell",
+		_matchup_packs() == ["fighter-Erica", "fighter-Simon"] and _packs_ready())
+	sel_p1 = "Erica"; sel_cpu = "Gina"; sel_arena = 7; _start_fight()
+	await get_tree().create_timer(0.3).timeout
+	var ik_found := false
+	var skel := _find_skeleton(p1.model)
+	if skel:
+		for c in skel.get_children():
+			if c.name == "LeftHandTsukaIK": ik_found = true
+	_check("erica left-hand tsuka IK present", ik_found)
+	hud_layer.visible = true
+	set_process(true); set_physics_process(true)
 	_back_to_select()
 	print("PORT_TEST DONE failures=", test_failures)
 	# Same exit cleanup as CPU matches (intermittent 2-ObjectDB leak).

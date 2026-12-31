@@ -25,10 +25,40 @@ squad/family/variants unique idles, chains and reactions. Thema board tracks her
 with a proper deck/trucks/wheels model.
 
 Run: godot --path .
-Test: xvfb-run -a godot --path . -- --test   (round 14, 2026-12-30: 234 PASS, see below)
+Test: xvfb-run -a godot --path . -- --test   (round 15, 2026-12-30: 247 PASS, see below)
 Do NOT use --headless for the suite: round-9 pixel checks read the
 viewport image, which the headless dummy driver never renders (black/
 empty frame = false failures). xvfb gives a real GL framebuffer.
+Round 15 (2026-12-30, Gabriel loop fifteenth fix): speech/aria
+truth — speech off is silent (no spoken-log entry, stale pending
+line cleared, never speaks late after toggle), focus and press
+announce the same line ("Player 1 Erica") so dedupe makes it one
+announcement instead of two; web bridge dedupes identical lines,
+flushes its queue on utterance error, and the loader progress is
+aria-live=off (percent chatter) with a truthful first-visit MB
+figure computed from the actual brotli wire sizes. Portrait tap
+targets: select portraits are 164x164 buttons (tap = next
+fighter/opponent, spoken on focus) over the 162x38 roster grid.
+Real pixel assertions (not constants): Erica warm face + blade
+clear of head crop + green blade at grip hand, Gina blonde/warm
+face + black gi/white belt, Chronos silver + rendered height,
+Jeremy brown face + boombox hand distance (hang -0.63 -> -0.48,
+0.476m -> 0.326m from hand, speakers to camera; left-hand mount
+hid speakers and was rejected by render). Gina blonde rule
+tightened face_w<0.35 -> <0.15 (less gold on face patches).
+Hands v53 still unpromoted. Split packs implemented (Gabriel
+better-route add-on): base download is select/portraits/audio/
+weapons/procedural Burger Bell only; 25 fighter + 9 arena .pck
+packs stream on select via packs/manifest.json (hash-named
+immutable, brotli, SW dd-packs cache + user:// copy, spoken +
+visual progress, START retries a failed pack, picks stay
+changeable). Hair alpha trim thins Erica fringe (strand discard)
+so eyes/face read; left-hand SkeletonIK3D onto the tsuka at 0.65
+influence (arm placement only, fingers unchanged, v53 still
+unpromoted). TTS/aria split: speechSynthesis primary, aria-live
+only when synthesis unavailable or ?aria=1 — no double announce.
+test-log.txt replaced: the old port-test log named SimonStaff /
+Mali Cavern and no longer described the game.
 Round 14 (2026-12-30, Gabriel loop fourteenth fix): Erica face yaw
 -1.08 -> -1.35 (yaw sweep: face/chest + tsuka hand to camera, blade
 clear in combo frames; hands v53 still unpromoted), face-weight shader

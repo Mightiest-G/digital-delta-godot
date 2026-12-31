@@ -1,0 +1,17 @@
+digital Delta test log (round 15, 2026-12-30)
+
+Suite: xvfb-run -a godot --path . -- --test
+Result: 247 PASS, 0 FAIL (PORT_TEST DONE failures=0).
+Do not use --headless: pixel checks need a real GL framebuffer.
+
+Round-15 additions (10): speech focus+press dedupe, speech-off
+silent + pending cleared, portrait tap targets 164x164 + spoken,
+portrait tap cycles picks, Erica face warm/blade-clear pixels,
+Erica grip green-at-hand pixels, Gina blonde/warm face pixels,
+Gina black-gi/white-belt pixels, Chronos silver/height rendered,
+Jeremy brown face + boombox hand distance.
+
+This file previously held an old port-test log naming SimonStaff
+and Mali Cavern; both are gone from the game (Simon fist fighter,
+Malice Cavern), so the stale log was replaced with this summary.
+Full suite output lives in the fix-round15 evidence folder.
